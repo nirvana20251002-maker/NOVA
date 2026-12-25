@@ -142,18 +142,36 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                     if (modelPath == null) {
                                         status = "请先导入 GGUF 模型；消息已保存"
                                     } else {
-                                        val result = engine.generate(messages.toList()) { }
+                                        val replyId = maxOf(System.currentTimeMillis(), (messages.last().id + 1L))
+                                        var streamed = ""
+                                        messages.add(ChatMessage(replyId, "assistant", "", replyId))
+                                        status = "正在生成 · 已收到 0 字"
+                                        val result = engine.generate(messages.toList()) { token ->
+                                            streamed += token
+                                            val preview = streamed
+                                            scope.launch {
+                                                val index = messages.indexOfFirst { it.id == replyId }
+                                                if (index >= 0) {
+                                                    messages[index] = ChatMessage(replyId, "assistant", preview, replyId)
+                                                }
+                                                status = "正在生成 · 已收到 ${preview.length} 字"
+                                            }
+                                        }
                                         result.onSuccess { answer ->
                                             if (answer.isBlank()) {
+                                                val index = messages.indexOfFirst { it.id == replyId }
+                                                if (index >= 0) messages.removeAt(index)
                                                 status = "推理结束，但模型没有返回文本"
                                             } else {
-                                                val replyId = maxOf(System.currentTimeMillis(), (messages.last().id + 1L))
                                                 val reply = ChatMessage(replyId, "assistant", answer, replyId)
-                                                messages.add(reply)
+                                                val index = messages.indexOfFirst { it.id == replyId }
+                                                if (index >= 0) messages[index] = reply
                                                 withContext(Dispatchers.IO) { store.insert(reply) }
                                                 status = "模型已加载 · 本地 CPU 推理"
                                             }
                                         }.onFailure {
+                                            val index = messages.indexOfFirst { id -> id.id == replyId }
+                                            if (index >= 0 && messages[index].content.isBlank()) messages.removeAt(index)
                                             status = "推理失败：${it.message ?: "未知错误"}"
                                         }
                                     }
