@@ -3,43 +3,38 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-
 android {
     namespace = "ai.nova.privateassistant"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
-
     defaultConfig {
         applicationId = "ai.nova.privateassistant"
         minSdk = 28
         targetSdk = 35
         ndk { abiFilters += listOf("arm64-v8a") }
-        externalNativeBuild {
-            cmake { cppFlags += listOf("-std=c++17") }
-        }
+        externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
         versionCode = 1
         versionName = "0.1.0"
     }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = false
+    signingConfigs {
+        create("novaDebug") {
+            storeFile = file("nova-debug.keystore")
+            storePassword = System.getenv("NOVA_STORE_PASSWORD")
+            keyAlias = "nova-debug"
+            keyPassword = System.getenv("NOVA_KEY_PASSWORD")
         }
     }
-
+    buildTypes {
+        debug { signingConfig = signingConfigs.getByName("novaDebug") }
+        release { isMinifyEnabled = false }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    externalNativeBuild {
-        cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    kotlinOptions { jvmTarget = "17" }
 }
-
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
