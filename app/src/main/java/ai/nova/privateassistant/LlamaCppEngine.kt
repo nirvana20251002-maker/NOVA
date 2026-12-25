@@ -60,7 +60,11 @@ class LlamaCppEngine : InferenceEngine {
                 }
             }
             val answer = requireNotNull(bridge).nativeGenerate(prompt, 256, callback)
-            answer
+            when {
+                answer.startsWith("!NOVA_ERROR!") -> error(answer.removePrefix("!NOVA_ERROR!"))
+                answer == "!NOVA_CANCELLED!" -> throw kotlinx.coroutines.CancellationException("生成已停止")
+                else -> answer
+            }
         }
     }
 
