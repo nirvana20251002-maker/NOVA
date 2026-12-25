@@ -24,7 +24,11 @@ jobs:
             echo "Android sdkmanager was not found under ANDROID_HOME=$ANDROID_HOME"
             exit 1
           fi
+          # sdkmanager exits before the yes process finishes; avoid pipefail treating
+          # the expected SIGPIPE from yes as a toolchain installation failure.
+          set +o pipefail
           yes | "$SDKMANAGER" --licenses
+          set -o pipefail
           "$SDKMANAGER" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
         with:
