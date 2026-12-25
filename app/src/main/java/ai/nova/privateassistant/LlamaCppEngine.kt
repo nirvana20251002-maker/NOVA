@@ -41,7 +41,12 @@ class LlamaCppEngine : InferenceEngine {
                 append("<|im_start|>system\n")
                 append("你是 NOVA，一个严谨、诚实的中文私人 AI 助手。请直接回答用户的问题。")
                 append("<|im_end|>\n")
-                messages.takeLast(12).forEach { message ->
+                messages.asSequence()
+                    .filter { it.content.isNotBlank() }
+                    .filter { it.role == "user" || it.role == "assistant" }
+                    .toList()
+                    .takeLast(12)
+                    .forEach { message ->
                     val role = if (message.role == "assistant") "assistant" else "user"
                     append("<|im_start|>").append(role).append('\n')
                     append(message.content)
