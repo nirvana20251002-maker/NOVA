@@ -1,12 +1,10 @@
 name: Android CI
-
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,6 +14,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Restore persistent NOVA debug signing key
+        shell: bash
+        env:
+          NOVA_DEBUG_KEYSTORE_B64: ${{ secrets.NOVA_DEBUG_KEYSTORE_B64 }}
+        run: |
+          test -n "$NOVA_DEBUG_KEYSTORE_B64"
+          echo "$NOVA_DEBUG_KEYSTORE_B64" | base64 --decode > app/nova-debug.keystore
+          test -s app/nova-debug.keystore
       - name: Install Android native toolchain
         shell: bash
         run: |
@@ -24,8 +30,6 @@ jobs:
             echo "Android sdkmanager was not found under ANDROID_HOME=$ANDROID_HOME"
             exit 1
           fi
-          # sdkmanager exits before the yes process finishes; avoid pipefail treating
-          # the expected SIGPIPE from yes as a toolchain installation failure.
           set +o pipefail
           yes | "$SDKMANAGER" --licenses
           set -o pipefail
@@ -34,6 +38,9 @@ jobs:
         with:
           gradle-version: "8.11.1"
       - name: Build debug APK
+        env:
+          NOVA_STORE_PASSWORD: ${{ secrets.NOVA_STORE_PASSWORD }}
+          NOVA_KEY_PASSWORD: ${{ secrets.NOVA_KEY_PASSWORD }}
         run: gradle assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
