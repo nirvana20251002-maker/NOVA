@@ -28,6 +28,8 @@ static std::string jstring_to_utf8(JNIEnv * env, jstring value) {
         if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < length &&
             chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF) {
             cp = 0x10000 + ((cp - 0xD800) << 10) + (chars[++i] - 0xDC00);
+        } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+            cp = 0xFFFD;
         }
         if (cp <= 0x7F) out.push_back(static_cast<char>(cp));
         else if (cp <= 0x7FF) {
@@ -125,7 +127,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jstring prompt, jint maxTokens, jobject callback) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_cancel_requested.store(false, std::memory_order_relaxed);
-    if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("模型尚未加载");
+    if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("!NOVA_ERROR!模型尚未加载，请重新加载模型");
     const std::string promptUtf8 = jstring_to_utf8(env, prompt);
     if (promptUtf8.empty()) return env->NewStringUTF("!NOVA_ERROR!无法读取输入文本");
 
