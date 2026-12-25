@@ -42,20 +42,20 @@ class LlamaCppEngine : InferenceEngine {
             // Qwen3 uses the ChatML-style message boundary tokens.
             // Keep role boundaries explicit so the model sees a real conversation.
             val prompt = buildString {
-                append("<|im_start|>system\\n")
+                append("<|im_start|>system\n")
                 append("你是 NOVA，一个严谨、诚实的中文私人 AI 助手。请直接回答用户的问题。")
-                append("<|im_end|>\\n")
+                append("<|im_end|>\n")
                 messages.takeLast(12).forEach { message ->
                     val role = when (message.role) {
                         "user" -> "user"
                         "assistant" -> "assistant"
                         else -> "user"
                     }
-                    append("<|im_start|>").append(role).append('\\n')
+                    append("<|im_start|>").append(role).append('\n')
                     append(message.content)
-                    append("<|im_end|>\\n")
+                    append("<|im_end|>\n")
                 }
-                append("<|im_start|>assistant\\n")
+                append("<|im_start|>assistant\n")
             }
             val answer = requireNotNull(bridge).nativeGenerate(prompt, 512)
             onToken(answer)
