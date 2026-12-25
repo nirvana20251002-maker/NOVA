@@ -4,12 +4,14 @@
 #include <vector>
 #include <algorithm>
 #include <mutex>
+#include <atomic>
 #include "llama.h"
 
 static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
 static llama_sampler * g_sampler = nullptr;
 static std::mutex g_mutex;
+static std::atomic<bool> g_cancel_requested{false};
 static constexpr int MAX_PROMPT_TOKENS = 1536;
 
 
@@ -121,6 +123,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
 extern "C" JNIEXPORT jstring JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jstring prompt, jint maxTokens, jobject callback) {
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_cancel_requested.store(false, std::memory_order_relaxed);
     if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("模型尚未加载");
     const char *p = env->GetStringUTFChars(prompt, nullptr);
     if (!p) return env->NewStringUTF("无法读取输入文本");
@@ -155,7 +158,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     std::string output;
     std::string pending;
     const int limit = std::max(1, std::min((int)maxTokens, 256));
-    for (int i = 0; i < limit; ++i) {
+    for (int i = 0; i < limit && !g_cancel_requested.load(std::memory_order_relaxed); ++i) {
         llama_token id = llama_sampler_sample(g_sampler, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, id)) break;
         char piece[512];
@@ -189,6 +192,11 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     }
     if (callbackClass) env->DeleteLocalRef(callbackClass);
     return utf8_to_jstring(env, output);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_ai_nova_privateassistant_NovaLlama_nativeCancel(JNIEnv *, jobject) {
+    g_cancel_requested.store(true, std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL
