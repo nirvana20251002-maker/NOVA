@@ -39,7 +39,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
-    cp.n_batch = 2048;
+    cp.n_batch = 512;
     cp.n_threads = 4;
     cp.n_threads_batch = 4;
     g_ctx = llama_init_from_model(g_model, cp);
@@ -86,6 +86,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     jmethodID onToken = callbackClass ? env->GetMethodID(callbackClass, "onToken", "(Ljava/lang/String;)V") : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); onToken = nullptr; }
 
+    llama_sampler_reset(g_sampler);
     llama_memory_clear(llama_get_memory(g_ctx), true);
     llama_batch batch = llama_batch_get_one(tokens.data(), (int)tokens.size());
     if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("输入解码失败，请缩短对话后重试");
