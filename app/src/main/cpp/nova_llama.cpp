@@ -202,7 +202,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
             }
         }
         llama_token next = id;
-        batch = llama_batch_get_one(&next, 1);
+        llama_batch batch = llama_batch_get_one(&next, 1);
         if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("!NOVA_ERROR!生成阶段解码失败");
     }
     if (g_cancel_requested.load(std::memory_order_relaxed)) return env->NewStringUTF("!NOVA_CANCELLED!");
