@@ -5,7 +5,11 @@
 #include <algorithm>
 #include <mutex>
 #include <atomic>
+#include <android/log.h>
 #include "llama.h"
+
+#define NOVA_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "NOVA-LLAMA", __VA_ARGS__)
+#define NOVA_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "NOVA-LLAMA", __VA_ARGS__)
 
 static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
@@ -100,16 +104,19 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
+    NOVA_LOGI("nativeLoad: begin model load");
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
-    if (!g_model) return JNI_FALSE;
+    if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
+    NOVA_LOGI("nativeLoad: model loaded");
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
-    cp.n_batch = 2048;
+    cp.n_batch = 256;
     cp.n_threads = 4;
     cp.n_threads_batch = 4;
     g_ctx = llama_init_from_model(g_model, cp);
-    if (!g_ctx) { llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
+    if (!g_ctx) { NOVA_LOGE("nativeLoad: context creation failed"); llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
+    NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u", llama_n_ctx(g_ctx), llama_n_batch(g_ctx));
 
     auto *chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (!chain) {
@@ -142,6 +149,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     const int tokenized = llama_tokenize(vocab, p, promptLength, tokens.data(), (int)tokens.size(), true, true);
     if (tokenized < 0) return env->NewStringUTF("!NOVA_ERROR!输入编码失败");
     tokens.resize(tokenized);
+    NOVA_LOGI("nativeGenerate: prompt tokenized, tokens=%d", tokenized);
 
     if ((int)tokens.size() > MAX_PROMPT_TOKENS) return env->NewStringUTF("!NOVA_ERROR!对话过长，请减少历史消息后重试");
     if (tokens.empty() || tokens.size() >= 2048) return env->NewStringUTF("!NOVA_ERROR!对话过长，请缩短后重试");
@@ -152,14 +160,30 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
 
     llama_sampler_reset(g_sampler);
     llama_memory_clear(llama_get_memory(g_ctx), true);
-    llama_batch batch = llama_batch_get_one(tokens.data(), (int)tokens.size());
-    if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("!NOVA_ERROR!输入解码失败，请缩短对话后重试");
+    constexpr int PROMPT_CHUNK_TOKENS = 128;
+    NOVA_LOGI("nativeGenerate: prompt decode begin");
+    for (int offset = 0; offset < tokenized; offset += PROMPT_CHUNK_TOKENS) {
+        if (g_cancel_requested.load(std::memory_order_relaxed)) {
+            NOVA_LOGI("nativeGenerate: cancelled during prompt decode");
+            if (callbackClass) env->DeleteLocalRef(callbackClass);
+            return env->NewStringUTF("!NOVA_CANCELLED!");
+        }
+        const int count = std::min(PROMPT_CHUNK_TOKENS, tokenized - offset);
+        llama_batch promptBatch = llama_batch_get_one(tokens.data() + offset, count);
+        if (llama_decode(g_ctx, promptBatch) != 0) {
+            NOVA_LOGE("nativeGenerate: prompt decode failed at offset=%d count=%d", offset, count);
+            if (callbackClass) env->DeleteLocalRef(callbackClass);
+            return env->NewStringUTF("!NOVA_ERROR!输入解码失败，请缩短对话后重试");
+        }
+    }
+    NOVA_LOGI("nativeGenerate: prompt decode complete, starting token generation");
 
     std::string output;
     std::string pending;
     const int limit = std::max(1, std::min((int)maxTokens, 256));
     for (int i = 0; i < limit && !g_cancel_requested.load(std::memory_order_relaxed); ++i) {
         llama_token id = llama_sampler_sample(g_sampler, g_ctx, -1);
+        if (i == 0) NOVA_LOGI("nativeGenerate: first token sampled");
         if (llama_vocab_is_eog(vocab, id)) break;
         char piece[512];
         int len = llama_token_to_piece(vocab, id, piece, sizeof(piece), 0, true);
@@ -197,6 +221,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
 extern "C" JNIEXPORT void JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeCancel(JNIEnv *, jobject) {
     g_cancel_requested.store(true, std::memory_order_relaxed);
+    NOVA_LOGI("nativeCancel: cancellation requested");
 }
 
 extern "C" JNIEXPORT void JNICALL
