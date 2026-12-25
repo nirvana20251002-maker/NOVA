@@ -92,12 +92,11 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 
-    const char *p = env->GetStringUTFChars(path, nullptr);
-    if (!p) return JNI_FALSE;
+    const std::string modelPath = jstring_to_utf8(env, path);
+    if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
-    g_model = llama_model_load_from_file(p, mp);
-    env->ReleaseStringUTFChars(path, p);
+    g_model = llama_model_load_from_file(modelPath.c_str(), mp);
     if (!g_model) return JNI_FALSE;
 
     llama_context_params cp = llama_context_default_params();
@@ -125,26 +124,23 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     std::lock_guard<std::mutex> lock(g_mutex);
     g_cancel_requested.store(false, std::memory_order_relaxed);
     if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("模型尚未加载");
-    const char *p = env->GetStringUTFChars(prompt, nullptr);
-    if (!p) return env->NewStringUTF("无法读取输入文本");
+    const std::string promptUtf8 = jstring_to_utf8(env, prompt);
+    if (promptUtf8.empty()) return env->NewStringUTF("!NOVA_ERROR!无法读取输入文本");
 
     const llama_vocab *vocab = llama_model_get_vocab(g_model);
-    const int promptLength = (int)strlen(p);
+    const int promptLength = static_cast<int>(promptUtf8.size());
+    const char *p = promptUtf8.c_str();
     const int needed = -llama_tokenize(vocab, p, promptLength, nullptr, 0, true, true);
     if (needed <= 0) {
-        env->ReleaseStringUTFChars(prompt, p);
-        return env->NewStringUTF("输入编码失败");
+        return env->NewStringUTF("!NOVA_ERROR!输入编码失败");
     }
     std::vector<llama_token> tokens(needed);
     const int tokenized = llama_tokenize(vocab, p, promptLength, tokens.data(), (int)tokens.size(), true, true);
-    env->ReleaseStringUTFChars(prompt, p);
-    if (tokenized < 0) return env->NewStringUTF("输入编码失败");
+    if (tokenized < 0) return env->NewStringUTF("!NOVA_ERROR!输入编码失败");
     tokens.resize(tokenized);
 
-    if ((int)tokens.size() > MAX_PROMPT_TOKENS) {
-        tokens.erase(tokens.begin(), tokens.end() - MAX_PROMPT_TOKENS);
-    }
-    if (tokens.empty() || tokens.size() >= 2048) return env->NewStringUTF("对话过长，请缩短后重试");
+    if ((int)tokens.size() > MAX_PROMPT_TOKENS) return env->NewStringUTF("!NOVA_ERROR!对话过长，请减少历史消息后重试");
+    if (tokens.empty() || tokens.size() >= 2048) return env->NewStringUTF("!NOVA_ERROR!对话过长，请缩短后重试");
 
     jclass callbackClass = callback ? env->GetObjectClass(callback) : nullptr;
     jmethodID onToken = callbackClass ? env->GetMethodID(callbackClass, "onToken", "(Ljava/lang/String;)V") : nullptr;
@@ -153,7 +149,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     llama_sampler_reset(g_sampler);
     llama_memory_clear(llama_get_memory(g_ctx), true);
     llama_batch batch = llama_batch_get_one(tokens.data(), (int)tokens.size());
-    if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("输入解码失败，请缩短对话后重试");
+    if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("!NOVA_ERROR!输入解码失败，请缩短对话后重试");
 
     std::string output;
     std::string pending;
@@ -180,8 +176,9 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         llama_sampler_accept(g_sampler, id);
         llama_token next = id;
         batch = llama_batch_get_one(&next, 1);
-        if (llama_decode(g_ctx, batch) != 0) break;
+        if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("!NOVA_ERROR!生成阶段解码失败");
     }
+    if (g_cancel_requested.load(std::memory_order_relaxed)) return env->NewStringUTF("!NOVA_CANCELLED!");
     if (!pending.empty() && onToken) {
         jstring chunk = utf8_to_jstring(env, pending);
         if (chunk) {
