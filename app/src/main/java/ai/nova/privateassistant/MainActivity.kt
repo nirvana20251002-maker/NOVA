@@ -146,7 +146,8 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                         var streamed = ""
                                         messages.add(ChatMessage(replyId, "assistant", "", replyId))
                                         status = "正在生成 · 已收到 0 字"
-                                        val result = engine.generate(messages.toList()) { token ->
+                                        val promptMessages = messages.filter { it.content.isNotBlank() }
+                                        val result = engine.generate(promptMessages) { token ->
                                             streamed += token
                                             val preview = streamed
                                             scope.launch {
