@@ -16,16 +16,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
-    signingConfigs {
-        create("novaDebug") {
-            storeFile = file("nova-debug.keystore")
-            storePassword = System.getenv("NOVA_STORE_PASSWORD")
-            keyAlias = "nova-debug"
-            keyPassword = System.getenv("NOVA_KEY_PASSWORD")
-        }
-    }
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("novaDebug") }
         release { isMinifyEnabled = false }
     }
     compileOptions {
