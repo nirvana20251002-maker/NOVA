@@ -137,20 +137,31 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                             draft = ""
                             generating = true
                             scope.launch {
-                                withContext(Dispatchers.IO) { store.insert(user) }
-                                if (modelPath == null) {
-                                    status = "请先导入 GGUF 模型；消息已保存"
-                                } else {
-                                    engine.generate(messages.toList()) { }.onSuccess { answer ->
-                                        val replyId = maxOf(System.currentTimeMillis(), (messages.last().id + 1L))
-                                        val reply = ChatMessage(replyId, "assistant", answer, replyId)
-                                        messages.add(reply)
-                                        withContext(Dispatchers.IO) { store.insert(reply) }
-                                    }.onFailure {
-                                        status = "推理失败：${it.message ?: "未知错误"}"
+                                try {
+                                    withContext(Dispatchers.IO) { store.insert(user) }
+                                    if (modelPath == null) {
+                                        status = "请先导入 GGUF 模型；消息已保存"
+                                    } else {
+                                        val result = engine.generate(messages.toList()) { }
+                                        result.onSuccess { answer ->
+                                            if (answer.isBlank()) {
+                                                status = "推理结束，但模型没有返回文本"
+                                            } else {
+                                                val replyId = maxOf(System.currentTimeMillis(), (messages.last().id + 1L))
+                                                val reply = ChatMessage(replyId, "assistant", answer, replyId)
+                                                messages.add(reply)
+                                                withContext(Dispatchers.IO) { store.insert(reply) }
+                                                status = "模型已加载 · 本地 CPU 推理"
+                                            }
+                                        }.onFailure {
+                                            status = "推理失败：${it.message ?: "未知错误"}"
+                                        }
                                     }
+                                } catch (e: Exception) {
+                                    status = "发送异常：${e.message ?: e.javaClass.simpleName}"
+                                } finally {
+                                    generating = false
                                 }
-                                generating = false
                             }
                         }
                     }
