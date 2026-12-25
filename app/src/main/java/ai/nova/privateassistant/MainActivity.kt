@@ -1,92 +1,160 @@
 package ai.nova.privateassistant
 
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = ConversationStore(this)
-        setContent { MaterialTheme { NovaApp(store) } }
+        val savedPath = getSharedPreferences("nova_settings", MODE_PRIVATE).getString("model_path", null)
+        setContent { MaterialTheme { NovaApp(store, savedPath) } }
     }
 }
 
 @Composable
-private fun NovaApp(store: ConversationStore) {
-    var draft by remember { mutableStateOf("") }
-    val messages = remember { mutableStateListOf<ChatMessage>() }
+private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val engine = remember { LlamaCppEngine() }
+    val messages = remember { mutableStateListOf<ChatMessage>() }
+    var draft by remember { mutableStateOf("") }
+    var modelPath by remember { mutableStateOf(savedModelPath) }
+    var status by remember { mutableStateOf("尚未加载模型") }
+    var busy by remember { mutableStateOf(false) }
+    var generating by remember { mutableStateOf(false) }
 
-    LaunchedEffect(store) {
-        val saved = withContext(Dispatchers.IO) { store.getMessages() }
-        messages.clear()
-        messages.addAll(saved)
+    suspend fun loadModel(path: String) {
+        busy = true
+        status = "正在加载模型…"
+        val result = engine.load(path)
+        if (result.isSuccess) {
+            modelPath = path
+            context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE)
+                .edit().putString("model_path", path).apply()
+            status = "模型已加载 · 本地 CPU 推理"
+        } else {
+            status = "加载失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
+        }
+        busy = false
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            busy = true
+            status = "正在导入模型文件…"
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.filesDir, "models").apply { mkdirs() }
+                    val name = (uri.lastPathSegment ?: "model.gguf")
+                        .substringAfterLast('/').substringAfterLast(':')
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    require(name.endsWith(".gguf", true)) { "请选择 .gguf 模型文件" }
+                    val target = File(dir, name)
+                    val temp = File(dir, "$name.importing")
+                    val input = requireNotNull(context.contentResolver.openInputStream(uri)) { "无法读取文件" }
+                    input.use { source -> temp.outputStream().buffered().use { it -> source.copyTo(it) } }
+                    if (target.exists()) target.delete()
+                    check(temp.renameTo(target)) { "模型文件保存失败" }
+                    target.absolutePath
+                }
+            }
+            result.onSuccess { loadModel(it) }.onFailure {
+                status = "导入失败：${it.message ?: "未知错误"}"
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(store) {
+        messages.addAll(withContext(Dispatchers.IO) { store.getMessages() })
+    }
+    LaunchedEffect(savedModelPath) {
+        if (!savedModelPath.isNullOrBlank() && File(savedModelPath).canRead()) loadModel(savedModelPath)
+    }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("NOVA", style = MaterialTheme.typography.headlineLarge)
             Text("私人 AI · 本地优先", style = MaterialTheme.typography.titleMedium)
-            Text("模型状态：尚未接入", color = MaterialTheme.colorScheme.secondary)
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("模型状态：$status", color = MaterialTheme.colorScheme.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy && !generating) {
+                    Text(if (modelPath == null) "导入 GGUF 模型" else "更换模型")
+                }
+                if (modelPath != null) Button(
+                    enabled = !busy && !generating,
+                    onClick = { scope.launch {
+                        engine.unload()
+                        modelPath = null
+                        context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE)
+                            .edit().remove("model_path").apply()
+                        status = "模型已卸载"
+                    } }
+                ) { Text("卸载") }
+            }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(messages, key = { it.id }) { message ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = MaterialTheme.shapes.medium
-                    ) {
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
                         Text(
-                            text = if (message.role == "user") "你：${message.content}" else "NOVA：${message.content}",
-                            modifier = Modifier.fillMaxWidth().padding(12.dp)
+                            if (message.role == "user") "你：${message.content}" else "NOVA：${message.content}",
+                            Modifier.fillMaxWidth().padding(12.dp)
                         )
                     }
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("输入消息") },
-                    singleLine = true
+                    value = draft, onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f), placeholder = { Text("输入消息") },
+                    singleLine = true, enabled = !generating
                 )
-                Button(onClick = {
-                    val value = draft.trim()
-                    if (value.isNotEmpty()) {
-                        val now = System.currentTimeMillis()
-                        val message = ChatMessage(
-                            id = now,
-                            role = "user",
-                            content = value,
-                            createdAt = now
-                        )
-                        messages.add(message)
-                        scope.launch(Dispatchers.IO) { store.insert(message) }
-                        draft = ""
+                Button(
+                    enabled = draft.isNotBlank() && !busy && !generating,
+                    onClick = {
+                        val value = draft.trim()
+                        if (value.isNotEmpty()) {
+                            val id = maxOf(System.currentTimeMillis(), (messages.lastOrNull()?.id ?: 0L) + 1L)
+                            val user = ChatMessage(id, "user", value, id)
+                            messages.add(user)
+                            draft = ""
+                            generating = true
+                            scope.launch {
+                                withContext(Dispatchers.IO) { store.insert(user) }
+                                if (modelPath == null) {
+                                    status = "请先导入 GGUF 模型；消息已保存"
+                                } else {
+                                    engine.generate(messages.toList()) { }.onSuccess { answer ->
+                                        val replyId = maxOf(System.currentTimeMillis(), (messages.last().id + 1L))
+                                        val reply = ChatMessage(replyId, "assistant", answer, replyId)
+                                        messages.add(reply)
+                                        withContext(Dispatchers.IO) { store.insert(reply) }
+                                    }.onFailure {
+                                        status = "推理失败：${it.message ?: "未知错误"}"
+                                    }
+                                }
+                                generating = false
+                            }
+                        }
                     }
-                }) { Text("发送") }
+                ) { Text(if (generating) "思考中" else "发送") }
             }
         }
     }
