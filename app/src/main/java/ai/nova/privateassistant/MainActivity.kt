@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.os.SystemClock
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -126,6 +127,12 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                     modifier = Modifier.weight(1f), placeholder = { Text("输入消息") },
                     singleLine = true, enabled = !generating
                 )
+                if (generating) {
+                    OutlinedButton(onClick = {
+                        status = "正在请求停止生成…"
+                        scope.launch { engine.cancel() }
+                    }) { Text("停止") }
+                }
                 Button(
                     enabled = draft.isNotBlank() && !busy && !generating,
                     onClick = {
@@ -144,18 +151,23 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                     } else {
                                         val replyId = maxOf(System.currentTimeMillis(), (messages.last().id + 1L))
                                         var streamed = ""
+                                        var lastUiUpdate = 0L
                                         messages.add(ChatMessage(replyId, "assistant", "", replyId))
                                         status = "正在生成 · 已收到 0 字"
                                         val promptMessages = messages.filter { it.content.isNotBlank() }
                                         val result = engine.generate(promptMessages) { token ->
                                             streamed += token
-                                            val preview = streamed
-                                            scope.launch {
-                                                val index = messages.indexOfFirst { it.id == replyId }
-                                                if (index >= 0) {
-                                                    messages[index] = ChatMessage(replyId, "assistant", preview, replyId)
+                                            val now = SystemClock.elapsedRealtime()
+                                            if (now - lastUiUpdate >= 50L) {
+                                                lastUiUpdate = now
+                                                val preview = streamed
+                                                scope.launch {
+                                                    val index = messages.indexOfFirst { it.id == replyId }
+                                                    if (index >= 0) {
+                                                        messages[index] = ChatMessage(replyId, "assistant", preview, replyId)
+                                                    }
+                                                    status = "正在生成 · 已收到 ${preview.length} 字"
                                                 }
-                                                status = "正在生成 · 已收到 ${preview.length} 字"
                                             }
                                         }
                                         result.onSuccess { answer ->
