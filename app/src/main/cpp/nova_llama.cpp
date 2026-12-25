@@ -12,6 +12,67 @@ static llama_sampler * g_sampler = nullptr;
 static std::mutex g_mutex;
 static constexpr int MAX_PROMPT_TOKENS = 1536;
 
+
+static std::string jstring_to_utf8(JNIEnv * env, jstring value) {
+    if (!value) return {};
+    const jchar * chars = env->GetStringChars(value, nullptr);
+    if (!chars) return {};
+    const jsize length = env->GetStringLength(value);
+    std::string out;
+    out.reserve(static_cast<size_t>(length) * 3);
+    for (jsize i = 0; i < length; ++i) {
+        uint32_t cp = chars[i];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < length &&
+            chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (chars[++i] - 0xDC00);
+        }
+        if (cp <= 0x7F) out.push_back(static_cast<char>(cp));
+        else if (cp <= 0x7FF) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0xFFFF) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    env->ReleaseStringChars(value, chars);
+    return out;
+}
+
+static jstring utf8_to_jstring(JNIEnv * env, const std::string & value) {
+    std::vector<jchar> out;
+    out.reserve(value.size());
+    for (size_t i = 0; i < value.size();) {
+        const unsigned char c = static_cast<unsigned char>(value[i++]);
+        uint32_t cp = c;
+        if ((c & 0xE0) == 0xC0 && i < value.size()) {
+            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(value[i++]) & 0x3F);
+        } else if ((c & 0xF0) == 0xE0 && i + 1 < value.size()) {
+            cp = ((c & 0x0F) << 12) |
+                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 6) |
+                (static_cast<unsigned char>(value[i++]) & 0x3F);
+        } else if ((c & 0xF8) == 0xF0 && i + 2 < value.size()) {
+            cp = ((c & 0x07) << 18) |
+                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 12) |
+                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 6) |
+                (static_cast<unsigned char>(value[i++]) & 0x3F);
+        }
+        if (cp <= 0xFFFF) out.push_back(static_cast<jchar>(cp));
+        else {
+            cp -= 0x10000;
+            out.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+            out.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+        }
+    }
+    return env->NewString(out.data(), static_cast<jsize>(out.size()));
+}
+
 static size_t complete_utf8_prefix(const std::string &s) {
     if (s.empty()) return 0;
     size_t i = s.size();
@@ -104,7 +165,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
             pending.append(piece, len);
             const size_t safe = complete_utf8_prefix(pending);
             if (safe > 0 && onToken) {
-                jstring chunk = env->NewStringUTF(pending.substr(0, safe).c_str());
+                jstring chunk = utf8_to_jstring(env, pending.substr(0, safe));
                 if (chunk) {
                     env->CallVoidMethod(callback, onToken, chunk);
                     env->DeleteLocalRef(chunk);
@@ -119,7 +180,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         if (llama_decode(g_ctx, batch) != 0) break;
     }
     if (!pending.empty() && onToken) {
-        jstring chunk = env->NewStringUTF(pending.c_str());
+        jstring chunk = utf8_to_jstring(env, pending);
         if (chunk) {
             env->CallVoidMethod(callback, onToken, chunk);
             env->DeleteLocalRef(chunk);
@@ -127,7 +188,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
     if (callbackClass) env->DeleteLocalRef(callbackClass);
-    return env->NewStringUTF(output.c_str());
+    return utf8_to_jstring(env, output);
 }
 
 extern "C" JNIEXPORT void JNICALL
