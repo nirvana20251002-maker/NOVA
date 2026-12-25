@@ -57,7 +57,7 @@ class LlamaCppEngine : InferenceEngine {
                 }
                 append("<|im_start|>assistant\n")
             }
-            val answer = requireNotNull(bridge).nativeGenerate(prompt, 512)
+            val answer = requireNotNull(bridge).nativeGenerate(prompt, 128)
             onToken(answer)
             answer
         }
