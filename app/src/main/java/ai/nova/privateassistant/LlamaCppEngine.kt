@@ -64,7 +64,9 @@ class LlamaCppEngine : InferenceEngine {
         }
     }
 
-    override suspend fun cancel() = withContext(Dispatchers.IO) {\n        bridge?.nativeCancel()\n    }
+    override suspend fun cancel() {
+        withContext(Dispatchers.IO) { bridge?.nativeCancel() }
+    }
 
     override suspend fun unload() = withContext(Dispatchers.IO) {
         bridge?.nativeUnload()
