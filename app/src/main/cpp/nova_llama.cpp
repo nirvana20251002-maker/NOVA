@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 #include <android/log.h>
 #include "llama.h"
 
@@ -161,7 +162,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     llama_sampler_reset(g_sampler);
     llama_memory_clear(llama_get_memory(g_ctx), true);
     constexpr int PROMPT_CHUNK_TOKENS = 128;
-    NOVA_LOGI("nativeGenerate: prompt decode begin");
+    NOVA_LOGI("nativeGenerate: prompt decode begin chunks=%d chunk_size=%d", (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS, PROMPT_CHUNK_TOKENS);
+    const auto promptStart = std::chrono::steady_clock::now();
     for (int offset = 0; offset < tokenized; offset += PROMPT_CHUNK_TOKENS) {
         if (g_cancel_requested.load(std::memory_order_relaxed)) {
             NOVA_LOGI("nativeGenerate: cancelled during prompt decode");
@@ -170,20 +172,27 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         }
         const int count = std::min(PROMPT_CHUNK_TOKENS, tokenized - offset);
         llama_batch promptBatch = llama_batch_get_one(tokens.data() + offset, count);
-        if (llama_decode(g_ctx, promptBatch) != 0) {
-            NOVA_LOGE("nativeGenerate: prompt decode failed at offset=%d count=%d", offset, count);
+        const auto chunkStart = std::chrono::steady_clock::now();
+        const int decodeStatus = llama_decode(g_ctx, promptBatch);
+        const auto chunkMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - chunkStart).count();
+        NOVA_LOGI("nativeGenerate: prompt chunk offset=%d count=%d status=%d elapsed_ms=%lld", offset, count, decodeStatus, (long long) chunkMs);
+        if (decodeStatus != 0) {
+            NOVA_LOGE("nativeGenerate: prompt decode failed at offset=%d count=%d status=%d", offset, count, decodeStatus);
             if (callbackClass) env->DeleteLocalRef(callbackClass);
             return env->NewStringUTF("!NOVA_ERROR!输入解码失败，请缩短对话后重试");
         }
     }
-    NOVA_LOGI("nativeGenerate: prompt decode complete, starting token generation");
+    const auto promptMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - promptStart).count();
+    NOVA_LOGI("nativeGenerate: prompt decode complete total_ms=%lld, starting token generation", (long long) promptMs);
 
     std::string output;
     std::string pending;
     const int limit = std::max(1, std::min((int)maxTokens, 256));
     for (int i = 0; i < limit && !g_cancel_requested.load(std::memory_order_relaxed); ++i) {
+        const auto sampleStart = std::chrono::steady_clock::now();
         llama_token id = llama_sampler_sample(g_sampler, g_ctx, -1);
-        if (i == 0) NOVA_LOGI("nativeGenerate: first token sampled");
+        const auto sampleMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sampleStart).count();
+        if (i == 0) NOVA_LOGI("nativeGenerate: first token sampled id=%d elapsed_ms=%lld", (int) id, (long long) sampleMs);
         if (llama_vocab_is_eog(vocab, id)) break;
         char piece[512];
         int len = llama_token_to_piece(vocab, id, piece, sizeof(piece), 0, true);
@@ -203,9 +212,22 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         }
         llama_token next = id;
         llama_batch batch = llama_batch_get_one(&next, 1);
-        if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("!NOVA_ERROR!生成阶段解码失败");
+        const auto tokenDecodeStart = std::chrono::steady_clock::now();
+        const int tokenDecodeStatus = llama_decode(g_ctx, batch);
+        const auto tokenDecodeMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tokenDecodeStart).count();
+        if (i < 3 || (i + 1) % 16 == 0) NOVA_LOGI("nativeGenerate: token decode index=%d status=%d elapsed_ms=%lld", i, tokenDecodeStatus, (long long) tokenDecodeMs);
+        if (tokenDecodeStatus != 0) {
+            NOVA_LOGE("nativeGenerate: token decode failed index=%d status=%d", i, tokenDecodeStatus);
+            if (callbackClass) env->DeleteLocalRef(callbackClass);
+            return env->NewStringUTF("!NOVA_ERROR!生成阶段解码失败");
+        }
     }
-    if (g_cancel_requested.load(std::memory_order_relaxed)) return env->NewStringUTF("!NOVA_CANCELLED!");
+    if (g_cancel_requested.load(std::memory_order_relaxed)) {
+        NOVA_LOGI("nativeGenerate: cancelled after output_chars=%zu", output.size());
+        if (callbackClass) env->DeleteLocalRef(callbackClass);
+        return env->NewStringUTF("!NOVA_CANCELLED!");
+    }
+    NOVA_LOGI("nativeGenerate: finished output_chars=%zu", output.size());
     if (!pending.empty() && onToken) {
         jstring chunk = utf8_to_jstring(env, pending);
         if (chunk) {
