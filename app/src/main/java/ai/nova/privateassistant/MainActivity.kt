@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.SystemClock
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,17 +151,16 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                         status = "请先导入 GGUF 模型；消息已保存"
                                     } else {
                                         val replyId = maxOf(System.currentTimeMillis(), (messages.last().id + 1L))
-                                        var streamed = ""
+                                        val streamed = AtomicReference("")
                                         var lastUiUpdate = 0L
                                         messages.add(ChatMessage(replyId, "assistant", "", replyId))
                                         status = "正在生成 · 已收到 0 字"
                                         val promptMessages = messages.filter { it.content.isNotBlank() }
                                         val result = engine.generate(promptMessages) { token ->
-                                            streamed += token
+                                            val preview = streamed.updateAndGet { it + token }
                                             val now = SystemClock.elapsedRealtime()
                                             if (now - lastUiUpdate >= 50L) {
                                                 lastUiUpdate = now
-                                                val preview = streamed
                                                 scope.launch {
                                                     val index = messages.indexOfFirst { it.id == replyId }
                                                     if (index >= 0) {
@@ -170,22 +170,26 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                                 }
                                             }
                                         }
-                                        result.onSuccess { answer ->
-                                            if (answer.isBlank()) {
-                                                val index = messages.indexOfFirst { it.id == replyId }
-                                                if (index >= 0) messages.removeAt(index)
-                                                status = "推理结束，但模型没有返回文本"
-                                            } else {
-                                                val reply = ChatMessage(replyId, "assistant", answer, replyId)
-                                                val index = messages.indexOfFirst { it.id == replyId }
-                                                if (index >= 0) messages[index] = reply
-                                                withContext(Dispatchers.IO) { store.insert(reply) }
-                                                status = "模型已加载 · 本地 CPU 推理"
+                                        val failure = result.exceptionOrNull()
+                                        val answer = result.getOrNull()?.takeIf { it.isNotBlank() } ?: streamed.get()
+                                        if (answer.isNotBlank()) {
+                                            val reply = ChatMessage(replyId, "assistant", answer, replyId)
+                                            val index = messages.indexOfFirst { it.id == replyId }
+                                            if (index >= 0) messages[index] = reply
+                                            withContext(Dispatchers.IO) { store.insert(reply) }
+                                            status = when {
+                                                failure is kotlinx.coroutines.CancellationException -> "已停止生成 · 已保存已生成内容"
+                                                failure != null -> "生成中断 · 已保存已生成内容：${failure.message ?: "未知错误"}"
+                                                else -> "模型已加载 · 本地 CPU 推理"
                                             }
-                                        }.onFailure {
-                                            val index = messages.indexOfFirst { id -> id.id == replyId }
-                                            if (index >= 0 && messages[index].content.isBlank()) messages.removeAt(index)
-                                            status = "推理失败：${it.message ?: "未知错误"}"
+                                        } else {
+                                            val index = messages.indexOfFirst { it.id == replyId }
+                                            if (index >= 0) messages.removeAt(index)
+                                            status = when {
+                                                failure is kotlinx.coroutines.CancellationException -> "已停止生成"
+                                                failure != null -> "推理失败：${failure.message ?: "未知错误"}"
+                                                else -> "推理结束，但模型没有返回文本"
+                                            }
                                         }
                                     }
                                 } catch (e: Exception) {
