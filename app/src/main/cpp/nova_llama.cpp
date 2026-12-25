@@ -11,6 +11,7 @@ static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
 static llama_sampler * g_sampler = nullptr;
 static std::mutex g_mutex;
+static std::once_flag g_backend_once;
 static std::atomic<bool> g_cancel_requested{false};
 static constexpr int MAX_PROMPT_TOKENS = 1536;
 
@@ -92,6 +93,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 
+    std::call_once(g_backend_once, [] { llama_backend_init(); });
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
@@ -173,7 +175,6 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
                 if (env->ExceptionCheck()) { env->ExceptionClear(); onToken = nullptr; }
             }
         }
-        llama_sampler_accept(g_sampler, id);
         llama_token next = id;
         batch = llama_batch_get_one(&next, 1);
         if (llama_decode(g_ctx, batch) != 0) return env->NewStringUTF("!NOVA_ERROR!生成阶段解码失败");
