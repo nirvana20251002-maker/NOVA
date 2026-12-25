@@ -18,6 +18,11 @@ class LlamaCppEngine : InferenceEngine {
 
     override suspend fun load(modelPath: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            if (loaded) {
+                bridge?.nativeUnload()
+                bridge = null
+                loaded = false
+            }
             require(File(modelPath).let { it.exists() && it.isFile && it.canRead() }) {
                 "找不到可读取的 GGUF 模型文件"
             }
