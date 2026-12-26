@@ -152,6 +152,9 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         llama_model_free(g_model); g_model = nullptr;
         return JNI_FALSE;
     }
+    // Qwen3 non-thinking defaults: top-k 20, top-p 0.8, temperature 0.7.
+    llama_sampler_chain_add(chain, llama_sampler_init_top_k(20));
+    llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.8f, 1));
     llama_sampler_chain_add(chain, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(chain, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     g_sampler = chain;
