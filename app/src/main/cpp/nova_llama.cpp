@@ -21,7 +21,7 @@ static void nova_log(int priority, const char * format, ...) {
     va_end(args);
     __android_log_write(priority, "NOVA-LLAMA", line);
     std::lock_guard<std::mutex> lock(g_diag_mutex);
-    g_diag_log.append(line).append("\\n");
+    g_diag_log.append(line).append("\n");
     if (g_diag_log.size() > 128 * 1024) g_diag_log.erase(0, g_diag_log.size() - 96 * 1024);
 }
 #define NOVA_LOGI(...) nova_log(ANDROID_LOG_INFO, __VA_ARGS__)
