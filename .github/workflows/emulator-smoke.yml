@@ -39,6 +39,14 @@ jobs:
           fi
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
+      - name: Verify packaged native inference libraries
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -l "$APK" | tee apk-contents.txt
+          grep -q 'lib/arm64-v8a/libnova-llama.so' apk-contents.txt
+          grep -q 'lib/x86_64/libnova-llama.so' apk-contents.txt
+          echo "Both arm64-v8a and x86_64 NOVA llama.cpp JNI libraries are packaged."
       - name: Trim Gradle cache after build
         run: |
           rm -rf "$HOME/.gradle/caches/modules-2/files-2.1" || true
