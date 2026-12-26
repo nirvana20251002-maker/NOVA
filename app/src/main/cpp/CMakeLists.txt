@@ -1,11 +1,18 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(nova_llama LANGUAGES C CXX)
 
-# Android's assembleDebug task otherwise leaves native C/C++ at the compiler's
-# unoptimized default (-O0). llama.cpp performs most of the model's work in
-# these native libraries, so this can make a debug APK dramatically slower
-# than an optimized build. Keep debug symbols, but optimize ALL native targets
-# (including ggml/llama.cpp fetched below) at -O3.
+# The target device is Snapdragon 8 Gen 3 (Armv9-class cores). The previous
+# Android baseline exposed NEON but did not compile the dot-product kernels,
+# leaving Q4_K prompt evaluation on the generic CPU path. Enable the portable
+# Armv8.2 dotprod implementation (supported by the target SoC) explicitly.
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+  set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+  set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod" CACHE STRING "" FORCE)
+  message(STATUS "NOVA: enabling AArch64 DOTPROD kernels for Snapdragon 8 Gen 3")
+endif()
+
+# Keep debug symbols while optimizing native code; llama.cpp does nearly all
+# model computation in native libraries.
 if(ANDROID)
   string(APPEND CMAKE_C_FLAGS_DEBUG " -O3")
   string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O3")
