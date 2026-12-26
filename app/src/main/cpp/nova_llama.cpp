@@ -149,16 +149,16 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
-    cp.n_batch = 256;
-    const unsigned int detectedThreads = std::thread::hardware_concurrency();
-    const int inferenceThreads = std::max(2, std::min(6, static_cast<int>(detectedThreads == 0 ? 4 : detectedThreads)));
+    cp.n_batch = 128;
+    cp.n_ubatch = 32;
+    const int inferenceThreads = 2; // Conservative single-device baseline while isolating the first-decode stall.
     cp.n_threads = inferenceThreads;
     cp.n_threads_batch = inferenceThreads;
     cp.abort_callback = nova_abort_callback;
-    NOVA_LOGI("nativeLoad: model params=%llu size_mb=%llu cpu_threads=%d",
+    NOVA_LOGI("nativeLoad: model params=%llu size_mb=%llu cpu_threads=%d n_batch=%u n_ubatch=%u",
         (unsigned long long) llama_model_n_params(g_model),
         (unsigned long long) (llama_model_size(g_model) / (1024 * 1024)),
-        inferenceThreads);
+        inferenceThreads, cp.n_batch, cp.n_ubatch);
     g_ctx = llama_init_from_model(g_model, cp);
     if (!g_ctx) { NOVA_LOGE("nativeLoad: context creation failed"); llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u n_ubatch=%u n_seq_max=%u",
@@ -223,10 +223,10 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
 
     llama_sampler_reset(g_sampler);
     llama_kv_self_clear(g_ctx);
-    constexpr int PROMPT_CHUNK_TOKENS = 128;
-    NOVA_LOGI("nativeGenerate: prompt decode begin tokens=%d chunks=%d chunk_size=%d n_ctx=%u n_batch=%u n_ubatch=%u",
+    constexpr int PROMPT_CHUNK_TOKENS = 32;
+    NOVA_LOGI("nativeGenerate: prompt decode begin tokens=%d chunks=%d chunk_size=%d n_ctx=%u n_batch=%u n_ubatch=%u threads=%d",
         tokenized, (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS,
-        PROMPT_CHUNK_TOKENS, llama_n_ctx(g_ctx), llama_n_batch(g_ctx), llama_n_ubatch(g_ctx));
+        PROMPT_CHUNK_TOKENS, llama_n_ctx(g_ctx), llama_n_batch(g_ctx), llama_n_ubatch(g_ctx), 2);
     const auto promptStart = std::chrono::steady_clock::now();
     for (int offset = 0; offset < tokenized; offset += PROMPT_CHUNK_TOKENS) {
         if (g_cancel_requested.load(std::memory_order_relaxed)) {
