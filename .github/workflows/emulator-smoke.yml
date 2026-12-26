@@ -71,10 +71,7 @@ jobs:
             adb shell monkey -p ai.nova.privateassistant -c android.intent.category.LAUNCHER 1
             sleep 8
             adb logcat -d -t 6000 > nova-logcat.txt
-            if grep -E 'FATAL EXCEPTION|Fatal signal|ANR in ai.nova.privateassistant' nova-logcat.txt; then
-              echo "NOVA launch crash or ANR detected"
-              exit 1
-            fi
+            if grep -E 'FATAL EXCEPTION|Fatal signal|ANR in ai.nova.privateassistant' nova-logcat.txt; then echo "NOVA launch crash or ANR detected"; exit 1; else echo "No NOVA fatal exception or ANR markers detected."; fi
             echo "Emulator booted. Real Qwen3-8B response is NOT yet tested by this workflow."
       - name: Upload inference diagnostics
         if: always()
