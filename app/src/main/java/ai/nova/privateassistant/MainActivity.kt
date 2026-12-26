@@ -58,6 +58,19 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
         busy = false
     }
 
+    val diagnosticExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) scope.launch {
+            val report = engine.diagnostics()
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    requireNotNull(context.contentResolver.openOutputStream(uri)) { "无法创建诊断文件" }
+                        .bufferedWriter().use { it.write(report) }
+                }
+            }
+            status = if (saved.isSuccess) "诊断日志已导出" else "导出失败：${saved.exceptionOrNull()?.message}"
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             busy = true
