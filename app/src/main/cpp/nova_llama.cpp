@@ -10,6 +10,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <thread>
+#include <time.h>
 #include "llama.h"
 
 static std::mutex g_diag_mutex;
@@ -46,10 +47,21 @@ static llama_sampler * g_sampler = nullptr;
 static std::mutex g_mutex;
 static std::once_flag g_backend_once;
 static std::atomic<bool> g_cancel_requested{false};
+static std::atomic<bool> g_abort_logged{false};
 static constexpr int MAX_PROMPT_TOKENS = 1536;
 
+static int64_t nova_thread_cpu_time_ns() {
+    timespec ts{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return -1;
+    return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+}
+
 static bool nova_abort_callback(void *) {
-    return g_cancel_requested.load(std::memory_order_relaxed);
+    const bool cancelled = g_cancel_requested.load(std::memory_order_relaxed);
+    if (cancelled && !g_abort_logged.exchange(true, std::memory_order_relaxed)) {
+        NOVA_LOGI("abort_callback: cancellation observed by llama.cpp worker");
+    }
+    return cancelled;
 }
 
 
@@ -187,6 +199,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         if (g_diag_log.size() > 128 * 1024) g_diag_log.erase(0, g_diag_log.size() - 96 * 1024);
     }
     g_cancel_requested.store(false, std::memory_order_relaxed);
+    g_abort_logged.store(false, std::memory_order_relaxed);
     NOVA_LOGI("nativeGenerate: JNI entry; waiting for g_mutex");
     std::lock_guard<std::mutex> lock(g_mutex);
     NOVA_LOGI("nativeGenerate: acquired g_mutex");
@@ -237,9 +250,14 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         const int count = std::min(PROMPT_CHUNK_TOKENS, tokenized - offset);
         llama_batch promptBatch = llama_batch_get_one(tokens.data() + offset, count);
         const auto chunkStart = std::chrono::steady_clock::now();
+        const int64_t cpuStartNs = nova_thread_cpu_time_ns();
+        NOVA_LOGI("nativeGenerate: prompt chunk entering llama_decode offset=%d count=%d", offset, count);
         const int decodeStatus = llama_decode(g_ctx, promptBatch);
+        const int64_t cpuEndNs = nova_thread_cpu_time_ns();
         const auto chunkMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - chunkStart).count();
-        NOVA_LOGI("nativeGenerate: prompt chunk offset=%d count=%d status=%d elapsed_ms=%lld", offset, count, decodeStatus, (long long) chunkMs);
+        const int64_t threadCpuMs = (cpuStartNs >= 0 && cpuEndNs >= cpuStartNs) ? (cpuEndNs - cpuStartNs) / 1000000LL : -1;
+        NOVA_LOGI("nativeGenerate: prompt chunk returned offset=%d count=%d status=%d wall_ms=%lld thread_cpu_ms=%lld",
+            offset, count, decodeStatus, (long long) chunkMs, (long long) threadCpuMs);
         if (decodeStatus != 0) {
             if (g_cancel_requested.load(std::memory_order_relaxed)) {
                 NOVA_LOGI("nativeGenerate: cancelled by abort callback during prompt decode");
