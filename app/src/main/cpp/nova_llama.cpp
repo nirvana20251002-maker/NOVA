@@ -84,14 +84,14 @@ static jstring utf8_to_jstring(JNIEnv * env, const std::string & value) {
         if ((c & 0xE0) == 0xC0 && i < value.size()) {
             cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(value[i++]) & 0x3F);
         } else if ((c & 0xF0) == 0xE0 && i + 1 < value.size()) {
-            cp = ((c & 0x0F) << 12) |
-                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 6) |
-                (static_cast<unsigned char>(value[i++]) & 0x3F);
+            const uint32_t b1 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            const uint32_t b2 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            cp = ((c & 0x0F) << 12) | (b1 << 6) | b2;
         } else if ((c & 0xF8) == 0xF0 && i + 2 < value.size()) {
-            cp = ((c & 0x07) << 18) |
-                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 12) |
-                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 6) |
-                (static_cast<unsigned char>(value[i++]) & 0x3F);
+            const uint32_t b1 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            const uint32_t b2 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            const uint32_t b3 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            cp = ((c & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3;
         }
         if (cp <= 0xFFFF) out.push_back(static_cast<jchar>(cp));
         else {
