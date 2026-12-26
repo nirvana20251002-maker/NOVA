@@ -13,5 +13,5 @@ class NovaLlama {
     external fun nativeLoad(modelPath: String): Boolean
     external fun nativeGenerate(prompt: String, maxTokens: Int, callback: NativeTokenCallback): String
     external fun nativeCancel()
-    external fun nativeUnload()
+    external fun nativeUnload()\n    external fun nativeGetDiagnostics(): String
 }
