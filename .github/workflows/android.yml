@@ -1,7 +1,7 @@
 name: Android CI
 on:
   push:
-    branches: [main]
+    branches: [main, 'experiment/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -20,6 +20,11 @@ jobs:
           mkdir -p app/build/signing
           base64 --decode .github/keys/nova-debug.keystore.b64 > .github/keys/nova-debug.keystore
           keytool -list -keystore .github/keys/nova-debug.keystore -storepass android -alias androiddebugkey
+      - name: Install Vulkan shader compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc
+          glslc --version
       - name: Install Android native toolchain
         shell: bash
         run: |
