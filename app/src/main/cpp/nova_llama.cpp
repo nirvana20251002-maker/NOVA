@@ -28,6 +28,18 @@ static void nova_log(int priority, const char * format, ...) {
 #define NOVA_LOGI(...) nova_log(ANDROID_LOG_INFO, __VA_ARGS__)
 #define NOVA_LOGE(...) nova_log(ANDROID_LOG_ERROR, __VA_ARGS__)
 
+static void nova_llama_log(enum ggml_log_level level, const char * text, void *) {
+    if (!text || !*text) return;
+    int priority = ANDROID_LOG_INFO;
+    if (level == GGML_LOG_LEVEL_WARN) priority = ANDROID_LOG_WARN;
+    else if (level == GGML_LOG_LEVEL_ERROR) priority = ANDROID_LOG_ERROR;
+    else if (level == GGML_LOG_LEVEL_DEBUG) priority = ANDROID_LOG_DEBUG;
+    __android_log_write(priority, "NOVA-LLAMA-CORE", text);
+    std::lock_guard<std::mutex> lock(g_diag_mutex);
+    g_diag_log.append("[llama.cpp] ").append(text);
+    if (g_diag_log.size() > 128 * 1024) g_diag_log.erase(0, g_diag_log.size() - 96 * 1024);
+}
+
 static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
 static llama_sampler * g_sampler = nullptr;
@@ -120,7 +132,12 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 
-    std::call_once(g_backend_once, [] { llama_backend_init(); });
+    std::call_once(g_backend_once, [] {
+        llama_log_set(nova_llama_log, nullptr);
+        NOVA_LOGI("nativeLoad: initializing llama.cpp backend");
+        llama_backend_init();
+        NOVA_LOGI("nativeLoad: llama.cpp backend initialized system=%s", llama_print_system_info());
+    });
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
@@ -144,7 +161,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         inferenceThreads);
     g_ctx = llama_init_from_model(g_model, cp);
     if (!g_ctx) { NOVA_LOGE("nativeLoad: context creation failed"); llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
-    NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u", llama_n_ctx(g_ctx), llama_n_batch(g_ctx));
+    NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u n_ubatch=%u n_seq_max=%u",
+        llama_n_ctx(g_ctx), llama_n_batch(g_ctx), llama_n_ubatch(g_ctx), llama_n_seq_max(g_ctx));
 
     auto *chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (!chain) {
@@ -165,8 +183,8 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jstring prompt, jint maxTokens, jobject callback) {
     {
         std::lock_guard<std::mutex> diagLock(g_diag_mutex);
-        g_diag_log.clear();
-        g_diag_log.append("NOVA native inference diagnostics\\n");
+        g_diag_log.append("\\n[NOVA] ===== inference request begins =====\\n");
+        if (g_diag_log.size() > 128 * 1024) g_diag_log.erase(0, g_diag_log.size() - 96 * 1024);
     }
     g_cancel_requested.store(false, std::memory_order_relaxed);
     NOVA_LOGI("nativeGenerate: JNI entry; waiting for g_mutex");
@@ -206,7 +224,9 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     llama_sampler_reset(g_sampler);
     llama_kv_self_clear(g_ctx);
     constexpr int PROMPT_CHUNK_TOKENS = 128;
-    NOVA_LOGI("nativeGenerate: prompt decode begin chunks=%d chunk_size=%d", (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS, PROMPT_CHUNK_TOKENS);
+    NOVA_LOGI("nativeGenerate: prompt decode begin tokens=%d chunks=%d chunk_size=%d n_ctx=%u n_batch=%u n_ubatch=%u",
+        tokenized, (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS,
+        PROMPT_CHUNK_TOKENS, llama_n_ctx(g_ctx), llama_n_batch(g_ctx), llama_n_ubatch(g_ctx));
     const auto promptStart = std::chrono::steady_clock::now();
     for (int offset = 0; offset < tokenized; offset += PROMPT_CHUNK_TOKENS) {
         if (g_cancel_requested.load(std::memory_order_relaxed)) {
