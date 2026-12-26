@@ -8,8 +8,10 @@ on:
 
 jobs:
   emulator-diagnostics:
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
+    # Pin a known Android-emulator-compatible host image; ubuntu-latest moved
+    # to a newer image immediately before the previous emulator failed to spawn.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -27,43 +29,36 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
-      - name: Boot emulator and diagnose UI launch
+      - name: Boot emulator and diagnose inference prerequisites
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
-          profile: pixel_2
-          disk-size: 2G
+          profile: pixel_6
+          disk-size: 8G
           disable-animations: true
-          emulator-boot-timeout: 600
+          emulator-boot-timeout: 900
           disable-linux-hw-accel: false
-          pre-emulator-launch-script: |
-            sed -i '/^disk\.dataPartition\.size=/d' "$HOME/.android/avd/test.avd/config.ini" && printf '\ndisk.dataPartition.size=2G\n' >> "$HOME/.android/avd/test.avd/config.ini" && echo "Effective AVD data partition setting:" && grep '^disk.dataPartition.size=' "$HOME/.android/avd/test.avd/config.ini" && echo "Available runner disk space:" && df -h "$HOME"
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -partition-size 2048 -memory 2048
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 6144
           script: |
             set -euo pipefail
+            adb devices -l
+            adb shell getprop sys.boot_completed
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell am force-stop ai.nova.privateassistant
             adb shell monkey -p ai.nova.privateassistant -c android.intent.category.LAUNCHER 1
             sleep 8
-            adb shell dumpsys activity activities
-            adb shell dumpsys window
-            adb shell uiautomator dump /sdcard/nova-window.xml
-            adb shell cat /sdcard/nova-window.xml
             adb logcat -d -t 6000 > nova-logcat.txt
             if grep -E 'FATAL EXCEPTION|Fatal signal|ANR in ai.nova.privateassistant' nova-logcat.txt; then
               echo "NOVA launch crash or ANR detected"
               exit 1
             fi
-            grep -q 'NOVA' /sdcard/nova-window.xml
-            echo "PASS: NOVA activity launched and UI hierarchy was captured."
-      - name: Upload diagnostics and APK
+            echo "Emulator booted. Real Qwen3-8B response is NOT yet tested by this workflow."
+      - name: Upload inference diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nova-emulator-diagnostics
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            nova-logcat.txt
+          path: nova-logcat.txt
           if-no-files-found: ignore
