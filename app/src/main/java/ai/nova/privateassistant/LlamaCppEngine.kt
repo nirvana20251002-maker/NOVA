@@ -9,6 +9,7 @@ class LlamaCppEngine : InferenceEngine {
     override val id: String = "llama.cpp-cpu"
     private var bridge: NovaLlama? = null
     private var loaded = false
+    @Volatile private var lastStage: String = "尚未开始推理"
 
     override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
         runCatching { System.loadLibrary("nova-llama") }.isSuccess
@@ -35,8 +36,10 @@ class LlamaCppEngine : InferenceEngine {
         messages: List<ChatMessage>,
         onToken: (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
+        lastStage = "generate: 已进入引擎"
         runCatching {
             check(loaded) { "请先加载模型" }
+            lastStage = "generate: 正在构建提示词"
             val prompt = buildString {
                 append("<|im_start|>system\n")
                 append("你是 NOVA，一个严谨、诚实的中文私人 AI 助手。请直接回答用户的问题。")
@@ -54,12 +57,15 @@ class LlamaCppEngine : InferenceEngine {
                 }
                 append("<|im_start|>assistant\n")
             }
+            lastStage = "generate: 提示词完成，准备进入 JNI"
             val callback = object : NativeTokenCallback {
                 override fun onToken(token: String) {
                     if (token.isNotEmpty()) onToken.invoke(token)
                 }
             }
+            lastStage = "generate: 已调用 nativeGenerate，等待原生推理返回"
             val answer = requireNotNull(bridge).nativeGenerate(prompt, 256, callback)
+            lastStage = "generate: 原生推理已返回，正在处理结果"
             when {
                 answer.startsWith("!NOVA_ERROR!") -> error(answer.removePrefix("!NOVA_ERROR!"))
                 answer == "!NOVA_CANCELLED!" -> throw kotlinx.coroutines.CancellationException("生成已停止")
@@ -75,7 +81,7 @@ class LlamaCppEngine : InferenceEngine {
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
         val nativeLog = runCatching { bridge?.nativeGetDiagnostics() }.getOrNull()
             ?: "原生推理日志暂不可用；请确认模型已加载并至少尝试发送一次消息。\n"
-        "NOVA 诊断报告\n时间：${java.time.Instant.now()}\n引擎：$id\n模型状态：${if (loaded) "已加载" else "未加载"}\n\n$nativeLog"
+        "NOVA 诊断报告\n时间：${java.time.Instant.now()}\n引擎：$id\n模型状态：${if (loaded) "已加载" else "未加载"}\n最近阶段：$lastStage\n\n$nativeLog"
     }
 
     override suspend fun unload() = withContext(Dispatchers.IO) {
