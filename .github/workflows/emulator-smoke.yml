@@ -43,7 +43,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           disable-linux-hw-accel: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -partition-size 2048 -memory 2048
           script: |
             set -euo pipefail
             trap 'echo "=== EMULATOR FAILURE DIAGNOSTICS ==="; adb devices -l || true; adb logcat -d -t 4000 || true; adb shell dumpsys activity activities || true' EXIT
