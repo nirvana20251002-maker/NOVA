@@ -148,28 +148,35 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jstring prompt, jint maxTokens, jobject callback) {
+    {
+        std::lock_guard<std::mutex> diagLock(g_diag_mutex);
+        g_diag_log.clear();
+        g_diag_log.append("NOVA native inference diagnostics\\n");
+    }
     NOVA_LOGI("nativeGenerate: JNI entry; waiting for g_mutex");
     std::lock_guard<std::mutex> lock(g_mutex);
     NOVA_LOGI("nativeGenerate: acquired g_mutex");
     g_cancel_requested.store(false, std::memory_order_relaxed);
-    {
-        std::lock_guard<std::mutex> diagLock(g_diag_mutex);
-        g_diag_log.clear();
-        g_diag_log.append("NOVA native inference diagnostics\n");
-    }
+    NOVA_LOGI("nativeGenerate: checking loaded model state");
     if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("!NOVA_ERROR!模型尚未加载，请重新加载模型");
+    NOVA_LOGI("nativeGenerate: reading prompt string");
     const std::string promptUtf8 = jstring_to_utf8(env, prompt);
+    NOVA_LOGI("nativeGenerate: prompt string ready bytes=%zu", promptUtf8.size());
     if (promptUtf8.empty()) return env->NewStringUTF("!NOVA_ERROR!无法读取输入文本");
 
     const llama_vocab *vocab = llama_model_get_vocab(g_model);
     const int promptLength = static_cast<int>(promptUtf8.size());
     const char *p = promptUtf8.c_str();
+    NOVA_LOGI("nativeGenerate: tokenizer sizing begin bytes=%d", promptLength);
     const int needed = -llama_tokenize(vocab, p, promptLength, nullptr, 0, true, true);
+    NOVA_LOGI("nativeGenerate: tokenizer sizing complete needed=%d", needed);
     if (needed <= 0) {
         return env->NewStringUTF("!NOVA_ERROR!输入编码失败");
     }
     std::vector<llama_token> tokens(needed);
+    NOVA_LOGI("nativeGenerate: tokenizer fill begin capacity=%d", needed);
     const int tokenized = llama_tokenize(vocab, p, promptLength, tokens.data(), (int)tokens.size(), true, true);
+    NOVA_LOGI("nativeGenerate: tokenizer fill complete result=%d", tokenized);
     if (tokenized < 0) return env->NewStringUTF("!NOVA_ERROR!输入编码失败");
     tokens.resize(tokenized);
     NOVA_LOGI("nativeGenerate: prompt tokenized, tokens=%d", tokenized);
