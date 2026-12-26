@@ -1,59 +1,43 @@
 # NOVA Local Inference Integration
 
-Status: engineering decision recorded; runtime is not yet integrated or verified in NOVA.
+Status: the Android CPU inference path is implemented in the application source, but real model loading and generation have not yet passed acceptance on the HONOR 300 Ultra.
 
-## Selected baseline
+## Current implementation
 
-Use the official `ggml-org/llama.cpp` Android binding as the first integration candidate instead of inventing a JNI layer. The upstream sample provides:
-- An Android Kotlin inference facade with model lifecycle state.
-- GGUF metadata reading and app-private model storage.
-- Streaming token generation through Kotlin Flow.
-- A CMake/JNI bridge to llama.cpp.
+- Kotlin runtime adapter: `LlamaCppEngine`, behind the `InferenceEngine` interface.
+- JNI bridge: `NovaLlama` and `app/src/main/cpp/nova_llama.cpp`.
+- Native dependency: upstream `ggml-org/llama.cpp`, pinned to `b5401` through CMake FetchContent.
+- Model handling: Android document picker imports a user-selected GGUF into app-private storage; model files are not bundled in the APK.
+- Runtime mode: CPU-only baseline (`n_gpu_layers = 0`); the app must not claim GPU acceleration.
+- Generation: prompt tokenization, chunked prompt decode, token streaming, cancellation, unload, and native diagnostics are implemented.
 
-Upstream references:
-- https://github.com/ggml-org/llama.cpp/tree/master/examples/llama.android
-- https://github.com/ggml-org/llama.cpp/blob/master/docs/android.md
-- https://github.com/ggml-org/llama.cpp/blob/master/docs/backend/OPENCL.md
+## Target device and model
 
-## Device target
+Primary device: HONOR 300 Ultra, Snapdragon 8 Gen 3, Adreno 750, Android 16, 12 GB physical RAM.
 
-Initial target: HONOR 300 Ultra, Snapdragon 8 Gen 3, Adreno 750, Android 16, 12 GB physical RAM.
+Primary model target: Qwen3-8B Instruct in GGUF Q4_K_M quantization, subject to measured memory use and thermal stability on the actual phone. The model is not included in the APK or repository; it must be imported separately.
 
-Build target: `arm64-v8a`, Android API 28 minimum for the existing NOVA app. The upstream sample currently sets a higher minSdk, so its Gradle configuration must be adapted rather than copied blindly.
+Build ABIs: `arm64-v8a` for the phone and `x86_64` for emulator diagnostics. Android API 28 is the current minimum SDK.
 
-## Backend strategy
+## Current CI coverage
 
-1. First produce a portable arm64-v8a CPU build and verify end-to-end inference.
-2. Add the llama.cpp OpenCL backend as a separate Android build variant after the CPU path works.
-3. Detect backend availability at runtime; never claim GPU acceleration unless the selected backend is actually active.
-4. Keep CPU fallback available when OpenCL is unavailable or unstable.
+The Android Emulator Diagnostics workflow currently:
+1. Builds the debug APK.
+2. Checks that both `arm64-v8a` and `x86_64` JNI libraries are packaged.
+3. Installs and launches the app in an Android x86_64 emulator.
+4. Checks for fatal crashes and ANRs.
 
-The upstream OpenCL backend documentation lists Android support verified on Snapdragon 8 Gen 3. Device-specific performance still requires testing on the actual HONOR handset.
+The next CI gate also loads `libnova-llama.so` from the running app and asserts a `NATIVE_RUNTIME_READY=true` log marker. This verifies dynamic library loading/linkage, not model inference.
 
-## NOVA integration contract
+## Remaining acceptance gates
 
-Adapt the upstream engine behind NOVA's existing `InferenceEngine` interface:
-- Load/unload a selected GGUF model from app-private storage.
-- Keep inference off the main thread.
-- Stream generated text to the Compose UI.
-- Support cancellation and explicit error states.
-- Persist both user and assistant messages in the existing SQLite store.
-- Keep model files outside the APK; import through Android's document picker and copy into app-private model storage.
-- Never return canned or placeholder answers as if they were model output.
+- [ ] CI proves the native library loads in the emulator.
+- [ ] Import the target Qwen3-8B Q4_K_M GGUF on the HONOR 300 Ultra.
+- [ ] Model loads without crash or memory exhaustion.
+- [ ] With networking disabled, a Chinese prompt produces a real streamed model answer.
+- [ ] Measure load time, first-token latency, generation speed, RAM use, and thermal behavior.
+- [ ] Confirm conversation persistence after app restart.
+- [ ] Verify cancellation and unload release native resources.
+- [ ] Report CPU/OpenCL backend honestly; OpenCL is not implemented in this CPU baseline.
 
-## Initial model and memory policy
-
-Start with a small 1B–3B-class instruct model in a suitable GGUF quantization, with a conservative context length (initially 2K–4K). Confirm actual RAM use, load time, generation speed, thermal behavior, and stability before increasing model size or context. Do not count Android RAM expansion as physical memory.
-
-## Build and acceptance gates
-
-- CI builds the native arm64 library and debug APK reproducibly.
-- APK installs and launches on the target phone.
-- User can import a GGUF file and see model metadata.
-- Model loads without crashing or exhausting memory.
-- A Chinese prompt produces a real streamed answer with networking disabled.
-- Both sides of the exchange survive app restart.
-- Backend status is reported honestly (CPU or OpenCL).
-- Cancellation and unload release native resources.
-
-Until these gates pass on the physical phone, local inference remains marked as experimental and not yet supported.
+A successful APK build, emulator launch, or native-library load is not a substitute for the real on-device Qwen3-8B response test. Local inference remains experimental until the physical-device gates pass.
