@@ -72,7 +72,7 @@ class LlamaCppEngine : InferenceEngine {
         withContext(Dispatchers.IO) { bridge?.nativeCancel() }
     }
 
-    override suspend fun unload() = withContext(Dispatchers.IO) {
+    suspend fun diagnostics(): String = withContext(Dispatchers.IO) {\n        val nativeLog = runCatching { bridge?.nativeGetDiagnostics() }.getOrNull()\n            ?: "原生推理日志暂不可用；请确认模型已加载并至少尝试发送一次消息。\\n"\n        "NOVA 诊断报告\\n时间：${java.time.Instant.now()}\\n引擎：$id\\n模型状态：${if (loaded) "已加载" else "未加载"}\\n\\n$nativeLog"\n    }\n\n    override suspend fun unload() = withContext(Dispatchers.IO) {
         bridge?.nativeUnload()
         bridge = null
         loaded = false
