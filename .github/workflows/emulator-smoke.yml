@@ -26,9 +26,17 @@ jobs:
           df -h / /home/runner /tmp
           sudo rm -rf /usr/share/dotnet /usr/local/share/powershell /usr/share/swift /usr/local/lib/android/ndk || true
           sudo rm -rf /opt/hostedtoolcache/CodeQL /opt/ghc || true
+          sudo rm -rf /opt/hostedtoolcache/Go /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy /opt/hostedtoolcache/Ruby /opt/hostedtoolcache/Perl || true
+          sudo rm -rf /usr/local/share/chromium /usr/local/share/chromedriver /usr/share/miniconda /usr/local/lib/node_modules || true
+          sudo apt-get clean || true
           docker system prune -af || true
           echo "Disk after cleanup:"
           df -h / /home/runner /tmp
+          available_kb=$(df -Pk "$HOME" | awk 'NR==2 {print $4}')
+          if [ "$available_kb" -lt 8500000 ]; then
+            echo "Insufficient disk space for Android emulator userdata: ${available_kb} KB available; require at least 8500000 KB."
+            exit 1
+          fi
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
       - name: Trim Gradle cache after build
