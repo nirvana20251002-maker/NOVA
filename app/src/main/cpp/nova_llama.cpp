@@ -50,9 +50,9 @@ static std::atomic<bool> g_cancel_requested{false};
 static std::atomic<bool> g_abort_logged{false};
 static constexpr int MAX_PROMPT_TOKENS = 1536;
 
-static int64_t nova_thread_cpu_time_ns() {
+static int64_t nova_process_cpu_time_ns() {
     timespec ts{};
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return -1;
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) != 0) return -1;
     return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
 }
 
@@ -256,7 +256,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         const int64_t cpuEndNs = nova_thread_cpu_time_ns();
         const auto chunkMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - chunkStart).count();
         const int64_t threadCpuMs = (cpuStartNs >= 0 && cpuEndNs >= cpuStartNs) ? (cpuEndNs - cpuStartNs) / 1000000LL : -1;
-        NOVA_LOGI("nativeGenerate: prompt chunk returned offset=%d count=%d status=%d wall_ms=%lld thread_cpu_ms=%lld",
+        NOVA_LOGI("nativeGenerate: prompt chunk returned offset=%d count=%d status=%d wall_ms=%lld process_cpu_ms=%lld",
             offset, count, decodeStatus, (long long) chunkMs, (long long) threadCpuMs);
         if (decodeStatus != 0) {
             if (g_cancel_requested.load(std::memory_order_relaxed)) {
