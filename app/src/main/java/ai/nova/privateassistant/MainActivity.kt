@@ -162,6 +162,7 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                             generating = true
                             scope.launch {
                                 try {
+                                    status = "正在保存消息…"
                                     withContext(Dispatchers.IO) { store.insert(user) }
                                     if (modelPath == null) {
                                         status = "请先导入 GGUF 模型；消息已保存"
@@ -172,10 +173,11 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                         messages.add(ChatMessage(replyId, "assistant", "", replyId))
                                         status = "正在生成 · 已收到 0 字"
                                         val promptMessages = messages.filter { it.content.isNotBlank() }
+                                        status = "正在进入本地推理…"
                                         val result = engine.generate(promptMessages) { token ->
                                             val preview = streamed.updateAndGet { it + token }
                                             val now = SystemClock.elapsedRealtime()
-                                            if (now - lastUiUpdate >= 50L) {
+                                            if (now - lastUiUpdate >= 150L) {
                                                 lastUiUpdate = now
                                                 scope.launch {
                                                     val index = messages.indexOfFirst { it.id == replyId }
