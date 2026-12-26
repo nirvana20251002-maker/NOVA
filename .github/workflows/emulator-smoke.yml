@@ -1,7 +1,8 @@
 name: Android Emulator Diagnostics
+
 on:
   push:
-    branches: [main]
+    branches: [main, diag/capture-llama-backend-logs]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -19,24 +20,28 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      - name: Build debug APK
-        run: gradle assembleDebug
-      - name: Reclaim runner disk space for Android userdata
+      - name: Reclaim runner disk space before build
         run: |
-          echo "Disk space before cleanup:"
-          df -h "$HOME"
-          # These preinstalled toolchains are not used by this Android build.
-          sudo rm -rf /usr/share/dotnet /usr/local/share/powershell /usr/share/swift /usr/local/lib/android/ndk
+          echo "Disk before cleanup:"
+          df -h / /home/runner /tmp
+          sudo rm -rf /usr/share/dotnet /usr/local/share/powershell /usr/share/swift /usr/local/lib/android/ndk || true
+          sudo rm -rf /opt/hostedtoolcache/CodeQL /opt/ghc || true
           docker system prune -af || true
-          echo "Disk space after cleanup:"
-          df -h "$HOME"
+          echo "Disk after cleanup:"
+          df -h / /home/runner /tmp
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+      - name: Trim Gradle cache after build
+        run: |
+          rm -rf "$HOME/.gradle/caches/modules-2/files-2.1" || true
+          df -h / /home/runner /tmp
       - name: Enable KVM acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
-          df -h "$HOME"
+          df -h / /home/runner /tmp
       - name: Boot emulator and diagnose inference prerequisites
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -44,15 +49,13 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          # The previous 8G userdata request exceeded runner free space:
-          # emulator reported 3.2GB available but required 9.8GB.
           disk-size: 4G
           disable-animations: true
           emulator-boot-timeout: 120
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 6144
           script: |
-            set -euo pipefail
+            set -eu
             adb devices -l
             adb shell getprop sys.boot_completed
             adb install -r app/build/outputs/apk/debug/app-debug.apk
