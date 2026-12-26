@@ -168,10 +168,10 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         g_diag_log.clear();
         g_diag_log.append("NOVA native inference diagnostics\\n");
     }
+    g_cancel_requested.store(false, std::memory_order_relaxed);
     NOVA_LOGI("nativeGenerate: JNI entry; waiting for g_mutex");
     std::lock_guard<std::mutex> lock(g_mutex);
     NOVA_LOGI("nativeGenerate: acquired g_mutex");
-    g_cancel_requested.store(false, std::memory_order_relaxed);
     NOVA_LOGI("nativeGenerate: checking loaded model state");
     if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("!NOVA_ERROR!模型尚未加载，请重新加载模型");
     NOVA_LOGI("nativeGenerate: reading prompt string");
