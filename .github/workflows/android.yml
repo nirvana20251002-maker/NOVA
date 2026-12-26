@@ -14,6 +14,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Restore persistent debug signing key
+        shell: bash
+        run: |
+          mkdir -p app/build/signing
+          base64 --decode .github/keys/nova-debug.keystore.b64 > .github/keys/nova-debug.keystore
+          keytool -list -keystore .github/keys/nova-debug.keystore -storepass android -alias androiddebugkey
       - name: Install Android native toolchain
         shell: bash
         run: |
