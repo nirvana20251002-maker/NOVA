@@ -11,6 +11,18 @@ if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
   message(STATUS "NOVA: enabling AArch64 DOTPROD kernels for Snapdragon 8 Gen 3")
 endif()
 
+# Build the llama.cpp Vulkan backend for Android. NDK supplies target Vulkan
+# headers/loader; glslc is a host tool installed by the Android CI workflow.
+if(ANDROID)
+  set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+  set(GGML_VULKAN_CHECK_RESULTS OFF CACHE BOOL "" FORCE)
+  set(Vulkan_INCLUDE_DIR "${CMAKE_ANDROID_NDK}/sysroot/usr/include" CACHE PATH "" FORCE)
+  find_library(NOVA_VULKAN_LIBRARY vulkan REQUIRED)
+  set(Vulkan_LIBRARY "${NOVA_VULKAN_LIBRARY}" CACHE FILEPATH "" FORCE)
+  set(Vulkan_GLSLC_EXECUTABLE "/usr/bin/glslc" CACHE FILEPATH "" FORCE)
+  message(STATUS "NOVA: Vulkan backend enabled; target loader=${NOVA_VULKAN_LIBRARY}")
+endif()
+
 # Keep debug symbols while optimizing native code; llama.cpp does nearly all
 # model computation in native libraries.
 if(ANDROID)
