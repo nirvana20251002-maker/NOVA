@@ -246,7 +246,10 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         if (llama_vocab_is_eog(vocab, id)) break;
         char piece[512];
         int len = llama_token_to_piece(vocab, id, piece, sizeof(piece), 0, true);
-        if (len > 0) {
+        const bool isQwenThinkingMarker =
+            (len == 7 && std::memcmp(piece, "<think>", 7) == 0) ||
+            (len == 8 && std::memcmp(piece, "</think>", 8) == 0);
+        if (len > 0 && !isQwenThinkingMarker) {
             output.append(piece, len);
             pending.append(piece, len);
             const size_t safe = complete_utf8_prefix(pending);
