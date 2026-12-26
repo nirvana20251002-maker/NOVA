@@ -153,7 +153,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     {
         std::lock_guard<std::mutex> diagLock(g_diag_mutex);
         g_diag_log.clear();
-        g_diag_log.append("NOVA native inference diagnostics\\n");
+        g_diag_log.append("NOVA native inference diagnostics\n");
     }
     if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("!NOVA_ERROR!模型尚未加载，请重新加载模型");
     const std::string promptUtf8 = jstring_to_utf8(env, prompt);
