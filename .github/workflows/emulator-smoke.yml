@@ -27,6 +27,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
+          df -h "$HOME"
       - name: Boot emulator and diagnose inference prerequisites
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -34,9 +35,10 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          disk-size: 8G
+          # The previous 8G userdata request exceeded runner free space:
+          # emulator reported 3.2GB available but required 9.8GB.
+          disk-size: 2G
           disable-animations: true
-          # Fail fast if Android does not complete boot within 120 seconds.
           emulator-boot-timeout: 120
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 6144
