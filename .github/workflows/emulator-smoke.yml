@@ -38,6 +38,16 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           disable-linux-hw-accel: false
+          pre-emulator-launch-script: |
+            set -euo pipefail
+            AVD_CONFIG="$HOME/.android/avd/test.avd/config.ini"
+            test -f "$AVD_CONFIG"
+            sed -i '/^disk\.dataPartition\.size=/d' "$AVD_CONFIG"
+            printf '\ndisk.dataPartition.size=2G\n' >> "$AVD_CONFIG"
+            echo "Effective AVD data partition setting:"
+            grep '^disk.dataPartition.size=' "$AVD_CONFIG"
+            echo "Available runner disk space:"
+            df -h "$HOME"
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -partition-size 2048 -memory 2048
           script: |
             set -euo pipefail
