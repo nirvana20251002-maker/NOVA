@@ -148,7 +148,9 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jstring prompt, jint maxTokens, jobject callback) {
+    NOVA_LOGI("nativeGenerate: JNI entry; waiting for g_mutex");
     std::lock_guard<std::mutex> lock(g_mutex);
+    NOVA_LOGI("nativeGenerate: acquired g_mutex");
     g_cancel_requested.store(false, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> diagLock(g_diag_mutex);
