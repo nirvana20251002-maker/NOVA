@@ -80,6 +80,8 @@ jobs:
             sleep 8
             adb logcat -d -t 6000 > nova-logcat.txt
             if grep -E 'FATAL EXCEPTION|Fatal signal|ANR in ai.nova.privateassistant' nova-logcat.txt; then echo "NOVA launch crash or ANR detected"; exit 1; else echo "No NOVA fatal exception or ANR markers detected."; fi
+            if ! grep -q 'NOVA_NATIVE.*NATIVE_RUNTIME_READY=true' nova-logcat.txt; then echo "NOVA native llama.cpp library did not load successfully"; exit 1; fi
+            echo "PASS: NOVA native llama.cpp runtime loaded in the emulator."
             echo "Emulator booted. Real Qwen3-8B response is NOT yet tested by this workflow."
       - name: Upload inference diagnostics
         if: always()
