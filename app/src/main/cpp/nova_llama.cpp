@@ -133,10 +133,14 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
     cp.n_batch = 256;
-    const unsigned int detectedThreads = std::thread::hardware_concurrency();
-    const int inferenceThreads = std::max(2, std::min(6, static_cast<int>(detectedThreads == 0 ? 4 : detectedThreads)));
+    // Avoid oversubscribing the Snapdragon 8 Gen 3 heterogeneous CPU.
+    // Keep the prompt micro-batch explicit instead of inheriting llama.cpp defaults.
+    constexpr int inferenceThreads = 4;
     cp.n_threads = inferenceThreads;
     cp.n_threads_batch = inferenceThreads;
+    cp.n_batch = 128;
+    cp.n_ubatch = 32;
+    NOVA_LOGI("nativeLoad: llama.cpp system_info=%s", llama_print_system_info());
     cp.abort_callback = nova_abort_callback;
     NOVA_LOGI("nativeLoad: model params=%llu size_mb=%llu cpu_threads=%d",
         (unsigned long long) llama_model_n_params(g_model),
@@ -144,7 +148,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         inferenceThreads);
     g_ctx = llama_init_from_model(g_model, cp);
     if (!g_ctx) { NOVA_LOGE("nativeLoad: context creation failed"); llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
-    NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u", llama_n_ctx(g_ctx), llama_n_batch(g_ctx));
+    NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u threads=%d micro_batch=%u",
+        llama_n_ctx(g_ctx), llama_n_batch(g_ctx), inferenceThreads, cp.n_ubatch);
 
     auto *chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (!chain) {
