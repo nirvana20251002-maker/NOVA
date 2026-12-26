@@ -1,0 +1,67 @@
+name: Android Emulator Diagnostics
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  emulator-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Build debug APK
+        run: gradle assembleDebug
+      - name: Enable KVM acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Boot emulator and diagnose UI launch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          disk-size: 2G
+          disable-animations: true
+          emulator-boot-timeout: 600
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -partition-size 2048 -memory 2048
+          script: |
+            set -euo pipefail
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell am force-stop ai.nova.privateassistant
+            adb shell monkey -p ai.nova.privateassistant -c android.intent.category.LAUNCHER 1
+            sleep 8
+            adb shell dumpsys activity activities
+            adb shell dumpsys window
+            adb shell uiautomator dump /sdcard/nova-window.xml
+            adb shell cat /sdcard/nova-window.xml
+            adb logcat -d -t 6000 > nova-logcat.txt
+            if grep -E 'FATAL EXCEPTION|Fatal signal|ANR in ai.nova.privateassistant' nova-logcat.txt; then
+              echo "NOVA launch crash or ANR detected"
+              exit 1
+            fi
+            grep -q 'NOVA' /sdcard/nova-window.xml
+            echo "PASS: NOVA activity launched and UI hierarchy was captured."
+      - name: Upload diagnostics and APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-emulator-diagnostics
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            nova-logcat.txt
+          if-no-files-found: ignore
