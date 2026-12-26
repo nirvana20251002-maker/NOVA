@@ -7,10 +7,25 @@
 #include <atomic>
 #include <chrono>
 #include <android/log.h>
+#include <cstdarg>
+#include <cstdio>
 #include "llama.h"
 
-#define NOVA_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "NOVA-LLAMA", __VA_ARGS__)
-#define NOVA_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "NOVA-LLAMA", __VA_ARGS__)
+static std::mutex g_diag_mutex;
+static std::string g_diag_log;
+static void nova_log(int priority, const char * format, ...) {
+    char line[1200];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    __android_log_write(priority, "NOVA-LLAMA", line);
+    std::lock_guard<std::mutex> lock(g_diag_mutex);
+    g_diag_log.append(line).append("\\n");
+    if (g_diag_log.size() > 128 * 1024) g_diag_log.erase(0, g_diag_log.size() - 96 * 1024);
+}
+#define NOVA_LOGI(...) nova_log(ANDROID_LOG_INFO, __VA_ARGS__)
+#define NOVA_LOGE(...) nova_log(ANDROID_LOG_ERROR, __VA_ARGS__)
 
 static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
@@ -135,6 +150,11 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jstring prompt, jint maxTokens, jobject callback) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_cancel_requested.store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> diagLock(g_diag_mutex);
+        g_diag_log.clear();
+        g_diag_log.append("NOVA native inference diagnostics\\n");
+    }
     if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("!NOVA_ERROR!模型尚未加载，请重新加载模型");
     const std::string promptUtf8 = jstring_to_utf8(env, prompt);
     if (promptUtf8.empty()) return env->NewStringUTF("!NOVA_ERROR!无法读取输入文本");
@@ -252,4 +272,15 @@ Java_ai_nova_privateassistant_NovaLlama_nativeUnload(JNIEnv *, jobject) {
     if (g_sampler) { llama_sampler_free(g_sampler); g_sampler = nullptr; }
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_ai_nova_privateassistant_NovaLlama_nativeGetDiagnostics(JNIEnv *env, jobject) {
+    std::string snapshot;
+    {
+        std::lock_guard<std::mutex> lock(g_diag_mutex);
+        snapshot = g_diag_log;
+    }
+    if (snapshot.empty()) snapshot = "尚无原生推理日志。请先尝试发送一条消息。\\n";
+    return utf8_to_jstring(env, snapshot);
 }
