@@ -8,8 +8,6 @@ on:
 
 jobs:
   emulator-diagnostics:
-    # Pin a known Android-emulator-compatible host image; ubuntu-latest moved
-    # to a newer image immediately before the previous emulator failed to spawn.
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -38,7 +36,8 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           disable-animations: true
-          emulator-boot-timeout: 900
+          # Fail fast if Android does not complete boot within 120 seconds.
+          emulator-boot-timeout: 120
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 6144
           script: |
