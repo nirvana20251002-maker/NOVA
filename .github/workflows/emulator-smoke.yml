@@ -47,10 +47,8 @@ jobs:
           grep -q 'lib/arm64-v8a/libnova-llama.so' apk-contents.txt
           grep -q 'lib/x86_64/libnova-llama.so' apk-contents.txt
           echo "Both arm64-v8a and x86_64 NOVA llama.cpp JNI libraries are packaged."
-      - name: Trim Gradle cache after build
-        run: |
-          rm -rf "$HOME/.gradle/caches/modules-2/files-2.1" || true
-          df -h / /home/runner /tmp
+      - name: Check remaining disk space before model fixture
+        run: df -h / /home/runner /tmp
       - name: Enable KVM acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
