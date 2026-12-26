@@ -42,7 +42,7 @@ class LlamaCppEngine : InferenceEngine {
             lastStage = "generate: 正在构建提示词"
             val prompt = buildString {
                 append("<|im_start|>system\n")
-                append("你是 NOVA，一个严谨、诚实的中文私人 AI 助手。请直接回答用户的问题。")
+                append("你是 NOVA，一个严谨、诚实的中文私人 AI 助手。请直接回答用户的问题。\n/no_think")
                 append("<|im_end|>\n")
                 messages.asSequence()
                     .filter { it.content.isNotBlank() }

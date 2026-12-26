@@ -9,6 +9,7 @@
 #include <android/log.h>
 #include <cstdarg>
 #include <cstdio>
+#include <thread>
 #include "llama.h"
 
 static std::mutex g_diag_mutex;
@@ -34,6 +35,10 @@ static std::mutex g_mutex;
 static std::once_flag g_backend_once;
 static std::atomic<bool> g_cancel_requested{false};
 static constexpr int MAX_PROMPT_TOKENS = 1536;
+
+static bool nova_abort_callback(void *) {
+    return g_cancel_requested.load(std::memory_order_relaxed);
+}
 
 
 static std::string jstring_to_utf8(JNIEnv * env, jstring value) {
@@ -79,14 +84,14 @@ static jstring utf8_to_jstring(JNIEnv * env, const std::string & value) {
         if ((c & 0xE0) == 0xC0 && i < value.size()) {
             cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(value[i++]) & 0x3F);
         } else if ((c & 0xF0) == 0xE0 && i + 1 < value.size()) {
-            cp = ((c & 0x0F) << 12) |
-                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 6) |
-                (static_cast<unsigned char>(value[i++]) & 0x3F);
+            const uint32_t b1 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            const uint32_t b2 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            cp = ((c & 0x0F) << 12) | (b1 << 6) | b2;
         } else if ((c & 0xF8) == 0xF0 && i + 2 < value.size()) {
-            cp = ((c & 0x07) << 18) |
-                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 12) |
-                ((static_cast<unsigned char>(value[i++]) & 0x3F) << 6) |
-                (static_cast<unsigned char>(value[i++]) & 0x3F);
+            const uint32_t b1 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            const uint32_t b2 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            const uint32_t b3 = static_cast<unsigned char>(value[i++]) & 0x3F;
+            cp = ((c & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3;
         }
         if (cp <= 0xFFFF) out.push_back(static_cast<jchar>(cp));
         else {
@@ -128,8 +133,15 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
     cp.n_batch = 256;
-    cp.n_threads = 4;
-    cp.n_threads_batch = 4;
+    const unsigned int detectedThreads = std::thread::hardware_concurrency();
+    const int inferenceThreads = std::max(2, std::min(6, static_cast<int>(detectedThreads == 0 ? 4 : detectedThreads)));
+    cp.n_threads = inferenceThreads;
+    cp.n_threads_batch = inferenceThreads;
+    cp.abort_callback = nova_abort_callback;
+    NOVA_LOGI("nativeLoad: model params=%llu size_mb=%llu cpu_threads=%d",
+        (unsigned long long) llama_model_n_params(g_model),
+        (unsigned long long) (llama_model_size(g_model) / (1024 * 1024)),
+        inferenceThreads);
     g_ctx = llama_init_from_model(g_model, cp);
     if (!g_ctx) { NOVA_LOGE("nativeLoad: context creation failed"); llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u", llama_n_ctx(g_ctx), llama_n_batch(g_ctx));
@@ -140,6 +152,9 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         llama_model_free(g_model); g_model = nullptr;
         return JNI_FALSE;
     }
+    // Qwen3 non-thinking defaults: top-k 20, top-p 0.8, temperature 0.7.
+    llama_sampler_chain_add(chain, llama_sampler_init_top_k(20));
+    llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.8f, 1));
     llama_sampler_chain_add(chain, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(chain, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     g_sampler = chain;
@@ -153,10 +168,10 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         g_diag_log.clear();
         g_diag_log.append("NOVA native inference diagnostics\\n");
     }
+    g_cancel_requested.store(false, std::memory_order_relaxed);
     NOVA_LOGI("nativeGenerate: JNI entry; waiting for g_mutex");
     std::lock_guard<std::mutex> lock(g_mutex);
     NOVA_LOGI("nativeGenerate: acquired g_mutex");
-    g_cancel_requested.store(false, std::memory_order_relaxed);
     NOVA_LOGI("nativeGenerate: checking loaded model state");
     if (!g_model || !g_ctx || !g_sampler) return env->NewStringUTF("!NOVA_ERROR!模型尚未加载，请重新加载模型");
     NOVA_LOGI("nativeGenerate: reading prompt string");
@@ -206,6 +221,11 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         const auto chunkMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - chunkStart).count();
         NOVA_LOGI("nativeGenerate: prompt chunk offset=%d count=%d status=%d elapsed_ms=%lld", offset, count, decodeStatus, (long long) chunkMs);
         if (decodeStatus != 0) {
+            if (g_cancel_requested.load(std::memory_order_relaxed)) {
+                NOVA_LOGI("nativeGenerate: cancelled by abort callback during prompt decode");
+                if (callbackClass) env->DeleteLocalRef(callbackClass);
+                return env->NewStringUTF("!NOVA_CANCELLED!");
+            }
             NOVA_LOGE("nativeGenerate: prompt decode failed at offset=%d count=%d status=%d", offset, count, decodeStatus);
             if (callbackClass) env->DeleteLocalRef(callbackClass);
             return env->NewStringUTF("!NOVA_ERROR!输入解码失败，请缩短对话后重试");
@@ -222,10 +242,14 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         llama_token id = llama_sampler_sample(g_sampler, g_ctx, -1);
         const auto sampleMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sampleStart).count();
         if (i == 0) NOVA_LOGI("nativeGenerate: first token sampled id=%d elapsed_ms=%lld", (int) id, (long long) sampleMs);
+        llama_sampler_accept(g_sampler, id);
         if (llama_vocab_is_eog(vocab, id)) break;
         char piece[512];
         int len = llama_token_to_piece(vocab, id, piece, sizeof(piece), 0, true);
-        if (len > 0) {
+        const bool isQwenThinkingMarker =
+            (len == 7 && std::memcmp(piece, "<think>", 7) == 0) ||
+            (len == 8 && std::memcmp(piece, "</think>", 8) == 0);
+        if (len > 0 && !isQwenThinkingMarker) {
             output.append(piece, len);
             pending.append(piece, len);
             const size_t safe = complete_utf8_prefix(pending);
@@ -246,6 +270,11 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         const auto tokenDecodeMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tokenDecodeStart).count();
         if (i < 3 || (i + 1) % 16 == 0) NOVA_LOGI("nativeGenerate: token decode index=%d status=%d elapsed_ms=%lld", i, tokenDecodeStatus, (long long) tokenDecodeMs);
         if (tokenDecodeStatus != 0) {
+            if (g_cancel_requested.load(std::memory_order_relaxed)) {
+                NOVA_LOGI("nativeGenerate: cancelled by abort callback during token decode index=%d", i);
+                if (callbackClass) env->DeleteLocalRef(callbackClass);
+                return env->NewStringUTF("!NOVA_CANCELLED!");
+            }
             NOVA_LOGE("nativeGenerate: token decode failed index=%d status=%d", i, tokenDecodeStatus);
             if (callbackClass) env->DeleteLocalRef(callbackClass);
             return env->NewStringUTF("!NOVA_ERROR!生成阶段解码失败");
