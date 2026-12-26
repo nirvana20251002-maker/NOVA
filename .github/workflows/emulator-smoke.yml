@@ -89,7 +89,10 @@ jobs:
             gradle connectedDebugAndroidTest --no-daemon
             adb logcat -d -t 12000 > nova-logcat.txt
             if grep -E 'FATAL EXCEPTION|Fatal signal|ANR in ai.nova.privateassistant' nova-logcat.txt; then echo "NOVA launch crash or ANR detected"; exit 1; else echo "No NOVA fatal exception or ANR markers detected."; fi
-            if ! grep -q 'NOVA_NATIVE.*NATIVE_RUNTIME_READY=true' nova-logcat.txt; then echo "NOVA native llama.cpp library did not load successfully"; exit 1; fi
+            # The instrumentation test directly instantiates NovaLlama, calls nativeLoad,
+            # and then nativeGenerate. A successful test is stronger evidence than an
+            # app-startup-only log marker, which is not emitted on this code path.
+            if ! grep -q "NOVA_INFERENCE_TEST.*MODEL_LOAD_OK" nova-logcat.txt; then echo "Qwen3 GGUF model load marker missing"; grep -E 'NOVA_INFERENCE_TEST|NOVA_NATIVE|llama|FATAL|UnsatisfiedLinkError' nova-logcat.txt || true; exit 1; fi
             if ! grep -q "NOVA_INFERENCE_TEST.*MODEL_LOAD_OK" nova-logcat.txt; then echo "Qwen3 GGUF model load marker missing"; exit 1; fi
             if ! grep -q "NOVA_INFERENCE_TEST.*GENERATION_RESULT" nova-logcat.txt; then echo "Qwen3 native generation marker missing"; exit 1; fi
             echo "PASS: Qwen3-0.6B GGUF loaded and generated a non-empty answer through NOVA JNI in the emulator."
