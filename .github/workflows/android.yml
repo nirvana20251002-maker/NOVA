@@ -23,7 +23,7 @@ jobs:
       - name: Install Vulkan shader compiler
         run: |
           sudo apt-get update
-          sudo apt-get install -y glslc
+          sudo apt-get install -y glslc libvulkan-dev
           glslc --version
       - name: Install Android native toolchain
         shell: bash
