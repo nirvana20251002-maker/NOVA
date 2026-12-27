@@ -92,7 +92,7 @@ message(STATUS "NOVA: Vulkan shader generator reads GGML_VULKAN_SHADER_CONCURREN
 ]==])
 
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_src)
-  set(_nova_build_command "BUILD_COMMAND \${CMAKE_COMMAND} --build .")
+  set(_nova_build_command "BUILD_COMMAND \\${CMAKE_COMMAND} -E env GGML_VULKAN_SHADER_CONCURRENCY=1 \\${CMAKE_COMMAND} --build .")
   string(FIND "${_nova_vk_cmake_src}" "${_nova_build_command}" _nova_build_command_pos)
   if(_nova_build_command_pos EQUAL -1)
     message(FATAL_ERROR "NOVA: upstream Vulkan ExternalProject BUILD_COMMAND pattern changed")
