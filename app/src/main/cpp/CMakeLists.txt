@@ -67,13 +67,123 @@ if(NOT DEFINED NOVA_SHADER_SOURCE OR NOT EXISTS "${NOVA_SHADER_SOURCE}")
   message(FATAL_ERROR "NOVA: Vulkan shader generator source is missing")
 endif()
 file(READ "${NOVA_SHADER_SOURCE}" _source)
+
+set(_old_linux [=[
+int stdout_pipe[2];
+    int stderr_pipe[2];
+
+    if (pipe(stdout_pipe) != 0 || pipe(stderr_pipe) != 0) {
+        throw std::runtime_error("Failed to create pipes");
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        throw std::runtime_error("Failed to fork process");
+    }
+
+    if (pid == 0) {
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+        dup2(stdout_pipe[1], STDOUT_FILENO);
+        dup2(stderr_pipe[1], STDERR_FILENO);
+        close(stdout_pipe[1]);
+        close(stderr_pipe[1]);
+        execl("/bin/sh", "sh", "-c", command.c_str(), (char*) nullptr);
+        _exit(EXIT_FAILURE);
+    } else {
+        close(stdout_pipe[1]);
+        close(stderr_pipe[1]);
+
+        std::array<char, 128> buffer;
+        ssize_t bytes_read;
+
+        while ((bytes_read = read(stdout_pipe[0], buffer.data(), buffer.size())) > 0) {
+            stdout_str.append(buffer.data(), bytes_read);
+        }
+
+        while ((bytes_read = read(stderr_pipe[0], buffer.data(), buffer.size())) > 0) {
+            stderr_str.append(buffer.data(), bytes_read);
+        }
+
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+        waitpid(pid, nullptr, 0);
+    }
+]=])
+string(FIND "${_source}" "${_old_linux}" _linux_pos)
+if(_linux_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: expected upstream Linux fork() implementation not found")
+endif()
+
+set(_new_linux [=[
+int stdout_pipe[2];
+    int stderr_pipe[2];
+
+    if (pipe(stdout_pipe) != 0) {
+        throw std::runtime_error(std::string("Failed to create stdout pipe: ") + std::strerror(errno));
+    }
+    if (pipe(stderr_pipe) != 0) {
+        close(stdout_pipe[0]);
+        close(stdout_pipe[1]);
+        throw std::runtime_error(std::string("Failed to create stderr pipe: ") + std::strerror(errno));
+    }
+
+    posix_spawn_file_actions_t actions;
+    int action_rc = posix_spawn_file_actions_init(&actions);
+    if (action_rc != 0) {
+        close(stdout_pipe[0]); close(stdout_pipe[1]);
+        close(stderr_pipe[0]); close(stderr_pipe[1]);
+        throw std::runtime_error(std::string("posix_spawn_file_actions_init failed: ") + std::strerror(action_rc));
+    }
+
+    posix_spawn_file_actions_addclose(&actions, stdout_pipe[0]);
+    posix_spawn_file_actions_addclose(&actions, stderr_pipe[0]);
+    posix_spawn_file_actions_adddup2(&actions, stdout_pipe[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, stderr_pipe[1], STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&actions, stdout_pipe[1]);
+    posix_spawn_file_actions_addclose(&actions, stderr_pipe[1]);
+
+    char shell[] = "sh";
+    char option[] = "-c";
+    char *const argv[] = {shell, option, const_cast<char *>(command.c_str()), nullptr};
+    pid_t pid = -1;
+    int spawn_rc = posix_spawn(&pid, "/bin/sh", &actions, nullptr, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+
+    close(stdout_pipe[1]);
+    close(stderr_pipe[1]);
+
+    if (spawn_rc != 0) {
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+        throw std::runtime_error(std::string("posix_spawn failed: ") + std::strerror(spawn_rc));
+    }
+
+    std::array<char, 128> buffer;
+    ssize_t bytes_read;
+
+    while ((bytes_read = read(stdout_pipe[0], buffer.data(), buffer.size())) > 0) {
+        stdout_str.append(buffer.data(), bytes_read);
+    }
+
+    while ((bytes_read = read(stderr_pipe[0], buffer.data(), buffer.size())) > 0) {
+        stderr_str.append(buffer.data(), bytes_read);
+    }
+
+    close(stdout_pipe[0]);
+    close(stderr_pipe[0]);
+    waitpid(pid, nullptr, 0);
+]=])
+
+string(REPLACE "${_old_linux}" "${_new_linux}" _source "${_source}")
+
 string(FIND "${_source}" "uint32_t N = 16;" _old_pos)
 if(_old_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: expected upstream shader concurrency declaration not found")
 endif()
 set(_replacement [=[
         uint32_t N = 16;
-        // NOVA: cap glslc subprocesses to avoid fork() ENOMEM on CI runners.
+        // NOVA: limit concurrent shader compiles on constrained CI runners.
         if (const char * env = std::getenv("GGML_VULKAN_SHADER_CONCURRENCY")) {
             int concurrency = std::atoi(env);
             if (concurrency > 0) {
@@ -82,13 +192,25 @@ set(_replacement [=[
         }
 ]=])
 string(REPLACE "uint32_t N = 16;" "${_replacement}" _source "${_source}")
+
+string(FIND "${_source}" "#include <spawn.h>" _spawn_include)
+if(_spawn_include EQUAL -1)
+  string(REPLACE "#include <sys/types.h>" "#include <sys/types.h>\n    #include <spawn.h>" _source "${_source}")
+endif()
+string(FIND "${_source}" "extern char **environ;" _environ_decl)
+if(_environ_decl EQUAL -1)
+  string(REPLACE "#include <fcntl.h>" "#include <fcntl.h>\n    extern char **environ;" _source "${_source}")
+endif()
+
 file(WRITE "${NOVA_SHADER_SOURCE}" "${_source}")
 file(READ "${NOVA_SHADER_SOURCE}" _verify)
-string(FIND "${_verify}" "GGML_VULKAN_SHADER_CONCURRENCY" _new_pos)
-if(_new_pos EQUAL -1)
-  message(FATAL_ERROR "NOVA: environment-controlled shader concurrency patch verification failed")
+string(FIND "${_verify}" "pid_t pid = fork();" _fork_pos)
+string(FIND "${_verify}" "posix_spawn(&pid" _spawn_pos)
+string(FIND "${_verify}" "GGML_VULKAN_SHADER_CONCURRENCY" _concurrency_pos)
+if(NOT _fork_pos EQUAL -1 OR _spawn_pos EQUAL -1 OR _concurrency_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: Vulkan generator patch verification failed")
 endif()
-message(STATUS "NOVA: Vulkan shader generator reads GGML_VULKAN_SHADER_CONCURRENCY")
+message(STATUS "NOVA: patched Vulkan shader generator to use posix_spawn")
 ]==])
 
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_src)
