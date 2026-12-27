@@ -62,7 +62,7 @@ if(ANDROID)
   endif()
 
   set(_nova_patch_script "${CMAKE_CURRENT_BINARY_DIR}/nova_patch_vk_shader.cmake")
-  file(WRITE "${_nova_patch_script}" [=[
+  file(WRITE "${_nova_patch_script}" [==[
 if(NOT DEFINED NOVA_SHADER_SOURCE OR NOT EXISTS "${NOVA_SHADER_SOURCE}")
   message(FATAL_ERROR "NOVA: Vulkan shader generator source is missing")
 endif()
@@ -89,7 +89,7 @@ if(_new_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: environment-controlled shader concurrency patch verification failed")
 endif()
 message(STATUS "NOVA: Vulkan shader generator reads GGML_VULKAN_SHADER_CONCURRENCY")
-]=])
+]==])
 
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_src)
   set(_nova_build_command "BUILD_COMMAND \${CMAKE_COMMAND} --build .")
