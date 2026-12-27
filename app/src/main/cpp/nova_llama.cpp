@@ -126,23 +126,23 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     llama_model_params mp = llama_model_default_params();
     // Device-stability recovery: explicitly keep all model layers on CPU.
     // Vulkan remains disabled until Adreno stability is validated independently.
-    constexpr int requestedGpuLayers = 0;
+    constexpr int requestedGpuLayers = 8;
     mp.n_gpu_layers = requestedGpuLayers;
-    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=CPU_RECOVERY", requestedGpuLayers);
+    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=VULKAN_ADRENO_STAGED", requestedGpuLayers);
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
     if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: model loaded");
 
     llama_context_params cp = llama_context_default_params();
-    cp.n_ctx = 2048;
+    cp.n_ctx = 1024;
     cp.n_batch = 256;
     // Avoid oversubscribing the Snapdragon 8 Gen 3 heterogeneous CPU.
     // Keep the prompt micro-batch explicit instead of inheriting llama.cpp defaults.
     constexpr int inferenceThreads = 4;
     cp.n_threads = inferenceThreads;
     cp.n_threads_batch = inferenceThreads;
-    cp.n_batch = 128;
-    cp.n_ubatch = 32;
+    cp.n_batch = 64;
+    cp.n_ubatch = 16;
     NOVA_LOGI("nativeLoad: llama.cpp system_info=%s", llama_print_system_info());
     cp.abort_callback = nova_abort_callback;
     NOVA_LOGI("nativeLoad: model params=%llu size_mb=%llu cpu_threads=%d",
@@ -213,7 +213,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
 
     llama_sampler_reset(g_sampler);
     llama_kv_self_clear(g_ctx);
-    constexpr int PROMPT_CHUNK_TOKENS = 128;
+    constexpr int PROMPT_CHUNK_TOKENS = 64;
     NOVA_LOGI("nativeGenerate: prompt decode begin chunks=%d chunk_size=%d", (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS, PROMPT_CHUNK_TOKENS);
     const auto promptStart = std::chrono::steady_clock::now();
     for (int offset = 0; offset < tokenized; offset += PROMPT_CHUNK_TOKENS) {
