@@ -42,22 +42,41 @@ FetchContent_Declare(llama
   GIT_TAG b5401
   GIT_SHALLOW TRUE
 )
-FetchContent_MakeAvailable(llama)
 
-# llama.cpp b5401's Vulkan shader generator launches up to 16 glslc
-# subprocesses at once. GitHub-hosted Android runners can hit process limits,
-# leaving partial shader outputs that later fail C++ compilation. Bound this
-# generator-specific fan-out to 2; this does not affect runtime inference.
+# Populate llama.cpp first, patch its shader generator, then add its CMake
+# project. MakeAvailable() configures/builds targets too early for this patch:
+# the previous post-MakeAvailable edit could not affect the generator source
+# used by the Vulkan shader build.
+FetchContent_GetProperties(llama)
+if(NOT llama_POPULATED)
+  FetchContent_Populate(llama)
+endif()
+
 if(ANDROID)
   set(_nova_vk_shader_gen "${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp")
+  if(NOT EXISTS "${_nova_vk_shader_gen}")
+    message(FATAL_ERROR "NOVA: Vulkan shader generator source not found: ${_nova_vk_shader_gen}")
+  endif()
   file(READ "${_nova_vk_shader_gen}" _nova_vk_shader_gen_src)
+  string(FIND "${_nova_vk_shader_gen_src}" "uint32_t N = 16;" _nova_old_limit_pos)
+  if(_nova_old_limit_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: expected upstream shader concurrency limit (N=16) not found; refusing an unverified patch")
+  endif()
   string(REPLACE "uint32_t N = 16;" "uint32_t N = 2;" _nova_vk_shader_gen_src "${_nova_vk_shader_gen_src}")
-  if(_nova_vk_shader_gen_src MATCHES "uint32_t N = 16;")
-    message(FATAL_ERROR "NOVA: failed to limit Vulkan shader generator concurrency")
+  string(FIND "${_nova_vk_shader_gen_src}" "uint32_t N = 2;" _nova_new_limit_pos)
+  if(_nova_new_limit_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: shader concurrency patch did not produce N=2")
   endif()
   file(WRITE "${_nova_vk_shader_gen}" "${_nova_vk_shader_gen_src}")
-  message(STATUS "NOVA: Vulkan shader generator concurrency limited to 2")
+  file(READ "${_nova_vk_shader_gen}" _nova_vk_shader_gen_verify)
+  string(FIND "${_nova_vk_shader_gen_verify}" "uint32_t N = 2;" _nova_verify_pos)
+  if(_nova_verify_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: shader concurrency patch verification failed after write")
+  endif()
+  message(STATUS "NOVA: VERIFIED Vulkan shader generator concurrency N=2 before add_subdirectory")
 endif()
+
+add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
 # CI checks out a pinned Khronos Vulkan-Headers release beside the app module.
