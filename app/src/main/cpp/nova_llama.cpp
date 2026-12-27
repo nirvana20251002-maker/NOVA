@@ -124,12 +124,11 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
-    // Request offload of all transformer layers; llama.cpp keeps unsupported
-    // operations/tensors on CPU when the Vulkan backend cannot handle them.
-    // The CPU-only baseline remains available on its separate stable branch.
-    constexpr int requestedGpuLayers = 99;
+    // Device-stability recovery: explicitly keep all model layers on CPU.
+    // Vulkan remains disabled until Adreno stability is validated independently.
+    constexpr int requestedGpuLayers = 0;
     mp.n_gpu_layers = requestedGpuLayers;
-    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d", requestedGpuLayers);
+    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=CPU_RECOVERY", requestedGpuLayers);
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
     if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: model loaded");
