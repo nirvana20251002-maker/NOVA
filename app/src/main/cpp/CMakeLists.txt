@@ -81,7 +81,7 @@ if(ANDROID)
   if(_nova_patch_hook_pos EQUAL -1)
     message(FATAL_ERROR "NOVA: ExternalProject patch hook insertion failed")
   endif()
-  message(STATUS "NOVA: verified Vulkan shader generator PATCH hook; concurrency will be set to 1 before host build")
+  message(STATUS "NOVA: verified Vulkan shader generator PATCH hook; concurrency will be capped at 2 before host build")
 endif()
 
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
