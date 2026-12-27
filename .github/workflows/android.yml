@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch pinned Khronos Vulkan-Headers
+        run: git clone --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers.git Vulkan-Headers
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -41,7 +43,9 @@ jobs:
         with:
           gradle-version: "8.11.1"
       - name: Build debug APK
-        run: gradle assembleDebug
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: gradle --max-workers=2 assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
