@@ -69,16 +69,26 @@ endif()
 file(READ "${NOVA_SHADER_SOURCE}" _source)
 string(FIND "${_source}" "uint32_t N = 16;" _old_pos)
 if(_old_pos EQUAL -1)
-  message(FATAL_ERROR "NOVA: expected shader concurrency declaration not found")
+  message(FATAL_ERROR "NOVA: expected upstream shader concurrency declaration not found")
 endif()
-string(REPLACE "uint32_t N = 16;" "uint32_t N = 1;" _source "${_source}")
+set(_replacement [=[
+        uint32_t N = 16;
+        // NOVA: cap glslc subprocesses to avoid fork() ENOMEM on CI runners.
+        if (const char * env = std::getenv("GGML_VULKAN_SHADER_CONCURRENCY")) {
+            int concurrency = std::atoi(env);
+            if (concurrency > 0) {
+                N = std::min(N, (uint32_t) concurrency);
+            }
+        }
+]=])
+string(REPLACE "uint32_t N = 16;" "${_replacement}" _source "${_source}")
 file(WRITE "${NOVA_SHADER_SOURCE}" "${_source}")
 file(READ "${NOVA_SHADER_SOURCE}" _verify)
-string(FIND "${_verify}" "uint32_t N = 1;" _new_pos)
+string(FIND "${_verify}" "GGML_VULKAN_SHADER_CONCURRENCY" _new_pos)
 if(_new_pos EQUAL -1)
-  message(FATAL_ERROR "NOVA: shader concurrency patch verification failed")
+  message(FATAL_ERROR "NOVA: environment-controlled shader concurrency patch verification failed")
 endif()
-message(STATUS "NOVA: Vulkan shader generator concurrency verified at 1")
+message(STATUS "NOVA: Vulkan shader generator reads GGML_VULKAN_SHADER_CONCURRENCY")
 ]=])
 
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_src)
