@@ -1,8 +1,8 @@
-if(NOT DEFINED NOVA_VULKAN_SOURCE OR NOT EXISTS "\${NOVA_VULKAN_SOURCE}")
+if(NOT DEFINED NOVA_VULKAN_SOURCE OR NOT EXISTS "${NOVA_VULKAN_SOURCE}")
   message(FATAL_ERROR "NOVA: ggml Vulkan source missing for descriptor-map synchronization patch")
 endif()
 
-file(READ "\${NOVA_VULKAN_SOURCE}" _source)
+file(READ "${NOVA_VULKAN_SOURCE}" _source)
 
 set(_old_request [=[
 static void ggml_pipeline_request_descriptor_sets(vk_device& device, vk_pipeline& pipeline, uint32_t n) {
@@ -31,11 +31,11 @@ static void ggml_pipeline_request_descriptor_sets(vk_device& device, vk_pipeline
 }
 ]=])
 
-string(FIND "\${_source}" "\${_old_request}" _request_pos)
+string(FIND "${_source}" "${_old_request}" _request_pos)
 if(_request_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: expected ggml_pipeline_request_descriptor_sets implementation not found")
 endif()
-string(REPLACE "\${_old_request}" "\${_new_request}" _source "\${_source}")
+string(REPLACE "${_old_request}" "${_new_request}" _source "${_source}")
 
 set(_old_cleanup [=[
     for (auto& dsr : ctx->device->pipeline_descriptor_set_requirements) {
@@ -72,30 +72,18 @@ set(_new_cleanup [=[
     }
 ]=])
 
-string(FIND "\${_source}" "\${_old_cleanup}" _cleanup_pos)
+string(FIND "${_source}" "${_old_cleanup}" _cleanup_pos)
 if(_cleanup_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: expected ggml_vk_graph_cleanup descriptor loop not found")
 endif()
-string(REPLACE "\${_old_cleanup}" "\${_new_cleanup}" _source "\${_source}")
+string(REPLACE "${_old_cleanup}" "${_new_cleanup}" _source "${_source}")
 
-set(_old_clear "    ctx->device->pipeline_descriptor_set_requirements.clear();")
-set(_new_clear [=[
-    {
-        std::lock_guard<std::mutex> guard(ctx->device->mutex);
-        ctx->device->pipeline_descriptor_set_requirements.clear();
-    }]=])
-string(FIND "\${_source}" "\${_old_clear}" _clear_pos)
-if(_clear_pos EQUAL -1)
-  message(FATAL_ERROR "NOVA: expected descriptor requirement clear not found")
-endif()
-string(REPLACE "\${_old_clear}" "\${_new_clear}" _source "\${_source}")
+file(WRITE "${NOVA_VULKAN_SOURCE}" "${_source}")
+file(READ "${NOVA_VULKAN_SOURCE}" _verify)
 
-file(WRITE "\${NOVA_VULKAN_SOURCE}" "\${_source}")
-file(READ "\${NOVA_VULKAN_SOURCE}" _verify)
-
-string(FIND "\${_verify}" "Serialize descriptor requirement updates" _request_verified)
-string(FIND "\${_verify}" "Keep the shared requirement map and pipeline registry consistent" _cleanup_verified)
-string(FIND "\${_verify}" "ctx->device->pipeline_descriptor_set_requirements.clear();" _clear_verified)
+string(FIND "${_verify}" "Serialize descriptor requirement updates" _request_verified)
+string(FIND "${_verify}" "Keep the shared requirement map and pipeline registry consistent" _cleanup_verified)
+string(FIND "${_verify}" "ctx->device->pipeline_descriptor_set_requirements.clear();" _clear_verified)
 if(_request_verified EQUAL -1 OR _cleanup_verified EQUAL -1 OR _clear_verified EQUAL -1)
   message(FATAL_ERROR "NOVA: descriptor-map synchronization patch verification failed")
 endif()
