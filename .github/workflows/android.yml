@@ -59,6 +59,7 @@ jobs:
       - name: Build debug APK
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
+          GGML_VULKAN_SHADER_CONCURRENCY: 1
         run: gradle --max-workers=2 assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
