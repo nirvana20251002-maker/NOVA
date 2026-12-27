@@ -258,6 +258,19 @@ if(ANDROID AND GGML_VULKAN)
   include_directories(BEFORE "${NOVA_VULKAN_HEADERS_DIR}")
 endif()
 
+if(ANDROID AND GGML_VULKAN)
+  # Backport descriptor-map synchronization for the pinned b5401 Vulkan backend.
+  execute_process(
+    COMMAND ${CMAKE_COMMAND}
+      -DNOVA_VULKAN_SOURCE=${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+      -P ${CMAKE_CURRENT_LIST_DIR}/patches/patch_ggml_vulkan_descriptor_map.cmake
+    RESULT_VARIABLE NOVA_VK_MAP_PATCH_RESULT
+  )
+  if(NOT NOVA_VK_MAP_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "NOVA: Vulkan descriptor-map synchronization patch failed")
+  endif()
+endif()
+
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
