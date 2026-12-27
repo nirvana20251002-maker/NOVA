@@ -15,7 +15,7 @@ endif()
 if(ANDROID)
   set(GGML_VULKAN ON CACHE BOOL "" FORCE)
   set(GGML_VULKAN_CHECK_RESULTS OFF CACHE BOOL "" FORCE)
-  set(Vulkan_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/../Vulkan-Headers/include" CACHE PATH "" FORCE)
+  set(Vulkan_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../Vulkan-Headers/include" CACHE PATH "" FORCE)
   find_library(NOVA_VULKAN_LIBRARY vulkan REQUIRED)
   set(Vulkan_LIBRARY "${NOVA_VULKAN_LIBRARY}" CACHE FILEPATH "" FORCE)
   set(Vulkan_GLSLC_EXECUTABLE "/usr/bin/glslc" CACHE FILEPATH "" FORCE)
@@ -47,7 +47,7 @@ FetchContent_MakeAvailable(llama)
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
 # CI checks out a pinned Khronos Vulkan-Headers release beside the app module.
 if(ANDROID AND TARGET ggml-vulkan)
-  target_include_directories(ggml-vulkan PRIVATE "${CMAKE_SOURCE_DIR}/../Vulkan-Headers/include")
+  target_include_directories(ggml-vulkan PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../../Vulkan-Headers/include")
 endif()
 
 add_library(nova-llama SHARED nova_llama.cpp)
