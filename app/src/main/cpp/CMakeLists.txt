@@ -61,14 +61,19 @@ if(ANDROID)
     message(FATAL_ERROR "NOVA: upstream Vulkan shader build files are missing")
   endif()
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_src)
-  string(FIND "${_nova_vk_cmake_src}" "BUILD_COMMAND ${CMAKE_COMMAND} --build ." _nova_build_command_pos)
+  # CMake source contains the literal "${CMAKE_COMMAND}" token. Escape the
+  # dollar so this parent project does not expand it while matching upstream.
+  set(_nova_build_command "BUILD_COMMAND \${CMAKE_COMMAND} --build .")
+  string(FIND "${_nova_vk_cmake_src}" "${_nova_build_command}" _nova_build_command_pos)
   if(_nova_build_command_pos EQUAL -1)
-    message(FATAL_ERROR "NOVA: cannot locate Vulkan shader ExternalProject build command")
+    message(FATAL_ERROR "NOVA: upstream Vulkan ExternalProject BUILD_COMMAND pattern changed")
   endif()
-  set(_nova_patch_command "PATCH_COMMAND /bin/sh -c \"grep -q 'uint32_t N = 16;' '${_nova_vk_gen}' && sed -i 's/uint32_t N = 16;/uint32_t N = 1;/' '${_nova_vk_gen}' && grep -q 'uint32_t N = 1;' '${_nova_vk_gen}'\"")
+  # b5401's shader generator limits concurrent glslc subprocesses with N=16.
+  # On the GitHub runner that fan-out exhausts process creation; serialize it.
+  set(_nova_patch_command "PATCH_COMMAND /bin/sh -c \"grep -q 'uint32_t N = 16;' '${_nova_vk_gen}' && sed -i 's/uint32_t N = 16;/uint32_t N = 2;/' '${_nova_vk_gen}' && grep -q 'uint32_t N = 2;' '${_nova_vk_gen}'\"")
   string(REPLACE
-    "BUILD_COMMAND ${CMAKE_COMMAND} --build ."
-    "${_nova_patch_command}\n        BUILD_COMMAND ${CMAKE_COMMAND} --build ."
+    "${_nova_build_command}"
+    "${_nova_patch_command}\n        ${_nova_build_command}"
     _nova_vk_cmake_src "${_nova_vk_cmake_src}")
   file(WRITE "${_nova_vk_cmake}" "${_nova_vk_cmake_src}")
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_verify)
