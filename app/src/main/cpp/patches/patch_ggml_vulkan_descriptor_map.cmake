@@ -86,8 +86,9 @@ file(READ "${NOVA_VULKAN_SOURCE}" _verify)
 
 string(FIND "${_verify}" "Serialize descriptor requirement updates" _request_verified)
 string(FIND "${_verify}" "Keep the shared requirement map and pipeline registry consistent" _cleanup_verified)
-string(FIND "${_verify}" "ctx->device->pipeline_descriptor_set_requirements.clear();" _clear_verified)
-if(_request_verified EQUAL -1 OR _cleanup_verified EQUAL -1 OR _clear_verified EQUAL -1)
+string(FIND "${_verify}" "        ctx->device->pipeline_descriptor_set_requirements.clear();" _clear_verified)
+string(FIND "${_verify}" "\n    ctx->device->pipeline_descriptor_set_requirements.clear();\n" _unlocked_clear)
+if(_request_verified EQUAL -1 OR _cleanup_verified EQUAL -1 OR _clear_verified EQUAL -1 OR NOT _unlocked_clear EQUAL -1)
   message(FATAL_ERROR "NOVA: descriptor-map synchronization patch verification failed")
 endif()
 
