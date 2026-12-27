@@ -57,6 +57,7 @@ jobs:
           free -h
           swapon --show
       - name: Build debug APK
+        timeout-minutes: 2
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
           GGML_VULKAN_SHADER_CONCURRENCY: 1
