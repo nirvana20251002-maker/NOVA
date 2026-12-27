@@ -247,6 +247,17 @@ message(STATUS "NOVA: patched Vulkan shader generator to use posix_spawn")
   message(STATUS "NOVA: verified shader generator runtime concurrency limit")
 endif()
 
+# Vulkan-Hpp is a header-only dependency supplied by the pinned Khronos checkout.
+# Add it at directory scope before adding llama.cpp so the ggml-vulkan target
+# inherits the include path during its own target creation/configuration.
+if(ANDROID AND GGML_VULKAN)
+  set(NOVA_VULKAN_HEADERS_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../Vulkan-Headers/include")
+  if(NOT EXISTS "${NOVA_VULKAN_HEADERS_DIR}/vulkan/vulkan.hpp")
+    message(FATAL_ERROR "NOVA: Vulkan-Hpp missing at ${NOVA_VULKAN_HEADERS_DIR}; check the pinned Vulkan-Headers checkout")
+  endif()
+  include_directories(BEFORE "${NOVA_VULKAN_HEADERS_DIR}")
+endif()
+
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
