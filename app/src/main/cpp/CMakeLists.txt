@@ -44,6 +44,14 @@ FetchContent_Declare(llama
 )
 FetchContent_MakeAvailable(llama)
 
+# ggml's Vulkan target needs Vulkan-Hpp headers while compiling for Android.
+# The Ubuntu CI image provides these headers via libvulkan-dev; explicitly add
+# the host header directory because FindVulkan's imported include path is not
+# propagated by the Android NDK toolchain in this configuration.
+if(ANDROID AND TARGET ggml-vulkan)
+  target_include_directories(ggml-vulkan PRIVATE /usr/include)
+endif()
+
 add_library(nova-llama SHARED nova_llama.cpp)
 target_compile_features(nova-llama PRIVATE cxx_std_17)
 target_include_directories(nova-llama PRIVATE ${llama_SOURCE_DIR}/include)
