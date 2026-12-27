@@ -53,24 +53,41 @@ if(NOT llama_POPULATED)
 endif()
 
 if(ANDROID)
-  # Patch at ExternalProject's PATCH phase, which is guaranteed to run before
-  # its separate host-side shader-generator configure/build steps.
+  # Patch shader generator concurrency using a standalone CMake script.
+  # This avoids nested shell/CMake quoting in ExternalProject PATCH_COMMAND.
   set(_nova_vk_cmake "${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/CMakeLists.txt")
   set(_nova_vk_gen "${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp")
   if(NOT EXISTS "${_nova_vk_cmake}" OR NOT EXISTS "${_nova_vk_gen}")
     message(FATAL_ERROR "NOVA: upstream Vulkan shader build files are missing")
   endif()
+
+  set(_nova_patch_script "${CMAKE_CURRENT_BINARY_DIR}/nova_patch_vk_shader.cmake")
+  file(WRITE "${_nova_patch_script}" [=[
+if(NOT DEFINED NOVA_SHADER_SOURCE OR NOT EXISTS "${NOVA_SHADER_SOURCE}")
+  message(FATAL_ERROR "NOVA: Vulkan shader generator source is missing")
+endif()
+file(READ "${NOVA_SHADER_SOURCE}" _source)
+string(FIND "${_source}" "uint32_t N = 16;" _old_pos)
+if(_old_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: expected shader concurrency declaration not found")
+endif()
+string(REPLACE "uint32_t N = 16;" "uint32_t N = 2;" _source "${_source}")
+file(WRITE "${NOVA_SHADER_SOURCE}" "${_source}")
+file(READ "${NOVA_SHADER_SOURCE}" _verify)
+string(FIND "${_verify}" "uint32_t N = 2;" _new_pos)
+if(_new_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: shader concurrency patch verification failed")
+endif()
+message(STATUS "NOVA: Vulkan shader generator concurrency verified at 2")
+]=])
+
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_src)
-  # CMake source contains the literal "${CMAKE_COMMAND}" token. Escape the
-  # dollar so this parent project does not expand it while matching upstream.
   set(_nova_build_command "BUILD_COMMAND \${CMAKE_COMMAND} --build .")
   string(FIND "${_nova_vk_cmake_src}" "${_nova_build_command}" _nova_build_command_pos)
   if(_nova_build_command_pos EQUAL -1)
     message(FATAL_ERROR "NOVA: upstream Vulkan ExternalProject BUILD_COMMAND pattern changed")
   endif()
-  # b5401's shader generator limits concurrent glslc subprocesses with N=16.
-  # On the GitHub runner that fan-out exhausts process creation; serialize it.
-  set(_nova_patch_command "PATCH_COMMAND /bin/sh -c \"grep -q 'uint32_t N = 16;' '${_nova_vk_gen}' && sed -i 's/uint32_t N = 16;/uint32_t N = 2;/' '${_nova_vk_gen}' && grep -q 'uint32_t N = 2;' '${_nova_vk_gen}'\"")
+  set(_nova_patch_command "PATCH_COMMAND ${CMAKE_COMMAND} -DNOVA_SHADER_SOURCE=${_nova_vk_gen} -P ${_nova_patch_script}")
   string(REPLACE
     "${_nova_build_command}"
     "${_nova_patch_command}\n        ${_nova_build_command}"
@@ -81,7 +98,7 @@ if(ANDROID)
   if(_nova_patch_hook_pos EQUAL -1)
     message(FATAL_ERROR "NOVA: ExternalProject patch hook insertion failed")
   endif()
-  message(STATUS "NOVA: verified Vulkan shader generator PATCH hook; concurrency will be capped at 2 before host build")
+  message(STATUS "NOVA: verified standalone Vulkan shader patch hook")
 endif()
 
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
