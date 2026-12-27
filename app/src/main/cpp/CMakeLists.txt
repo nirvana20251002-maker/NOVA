@@ -44,6 +44,21 @@ FetchContent_Declare(llama
 )
 FetchContent_MakeAvailable(llama)
 
+# llama.cpp b5401's Vulkan shader generator launches up to 16 glslc
+# subprocesses at once. GitHub-hosted Android runners can hit process limits,
+# leaving partial shader outputs that later fail C++ compilation. Bound this
+# generator-specific fan-out to 2; this does not affect runtime inference.
+if(ANDROID AND GGML_VULKAN)
+  set(_nova_vk_shader_gen "${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp")
+  file(READ "${_nova_vk_shader_gen}" _nova_vk_shader_gen_src)
+  string(REPLACE "uint32_t N = 16;" "uint32_t N = 2;" _nova_vk_shader_gen_src "${_nova_vk_shader_gen_src}")
+  if(_nova_vk_shader_gen_src MATCHES "uint32_t N = 16;")
+    message(FATAL_ERROR "NOVA: failed to limit Vulkan shader generator concurrency")
+  endif()
+  file(WRITE "${_nova_vk_shader_gen}" "${_nova_vk_shader_gen_src}")
+  message(STATUS "NOVA: Vulkan shader generator concurrency limited to 2")
+endif()
+
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
 # CI checks out a pinned Khronos Vulkan-Headers release beside the app module.
 if(ANDROID AND TARGET ggml-vulkan)
