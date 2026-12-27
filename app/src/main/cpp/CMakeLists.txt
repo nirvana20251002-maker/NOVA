@@ -92,10 +92,17 @@ message(STATUS "NOVA: Vulkan shader generator reads GGML_VULKAN_SHADER_CONCURREN
 ]==])
 
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_src)
-  # Match the exact upstream ExternalProject command, whose CMake variable
-  # is expanded by the parent project when the generated build runs.
+  # The shader generator runs later as a custom command in the Android
+  # cross-build, not inside ExternalProject BUILD_COMMAND. Set the limit on
+  # that exact process invocation so its getenv() sees the value.
+  set(_nova_generator_command [=[COMMAND ${_ggml_vk_genshaders_cmd}]=])
+  set(_nova_generator_command_limited [=[COMMAND ${CMAKE_COMMAND} -E env GGML_VULKAN_SHADER_CONCURRENCY=1 ${_ggml_vk_genshaders_cmd}]=])
+  string(FIND "${_nova_vk_cmake_src}" "${_nova_generator_command}" _nova_generator_command_pos)
+  if(_nova_generator_command_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: upstream Vulkan shader generator COMMAND pattern changed")
+  endif()
+  string(REPLACE "${_nova_generator_command}" "${_nova_generator_command_limited}" _nova_vk_cmake_src "${_nova_vk_cmake_src}")
   set(_nova_build_command [=[BUILD_COMMAND ${CMAKE_COMMAND} --build .]=])
-  set(_nova_build_command_limited [=[BUILD_COMMAND ${CMAKE_COMMAND} -E env GGML_VULKAN_SHADER_CONCURRENCY=1 ${CMAKE_COMMAND} --build .]=])
   string(FIND "${_nova_vk_cmake_src}" "${_nova_build_command}" _nova_build_command_pos)
   if(_nova_build_command_pos EQUAL -1)
     message(FATAL_ERROR "NOVA: upstream Vulkan ExternalProject BUILD_COMMAND pattern changed")
@@ -111,7 +118,11 @@ message(STATUS "NOVA: Vulkan shader generator reads GGML_VULKAN_SHADER_CONCURREN
   if(_nova_patch_hook_pos EQUAL -1)
     message(FATAL_ERROR "NOVA: ExternalProject patch hook insertion failed")
   endif()
-  message(STATUS "NOVA: verified standalone Vulkan shader patch hook")
+  string(FIND "${_nova_vk_cmake_verify}" "${_nova_generator_command_limited}" _nova_generator_command_verify)
+  if(_nova_generator_command_verify EQUAL -1)
+    message(FATAL_ERROR "NOVA: shader generator environment injection verification failed")
+  endif()
+  message(STATUS "NOVA: verified shader generator runtime concurrency limit")
 endif()
 
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
