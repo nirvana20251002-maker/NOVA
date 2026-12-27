@@ -66,6 +66,9 @@ set(_new_cleanup [=[
             }
             ggml_pipeline_cleanup(pl);
         }
+        // Clear atomically with iteration so a concurrent request cannot be
+        // inserted between cleanup and clear and then silently discarded.
+        ctx->device->pipeline_descriptor_set_requirements.clear();
     }
 ]=])
 
