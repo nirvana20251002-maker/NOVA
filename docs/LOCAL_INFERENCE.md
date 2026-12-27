@@ -1,59 +1,34 @@
 # NOVA Local Inference Integration
 
-Status: engineering decision recorded; runtime is not yet integrated or verified in NOVA.
+Status: Adreno Vulkan quarantined by default; CPU fallback build is the current stability baseline. Physical-device inference acceptance is still required.
 
-## Selected baseline
+## Current crash containment
 
-Use the official `ggml-org/llama.cpp` Android binding as the first integration candidate instead of inventing a JNI layer. The upstream sample provides:
-- An Android Kotlin inference facade with model lifecycle state.
-- GGUF metadata reading and app-private model storage.
-- Streaming token generation through Kotlin Flow.
-- A CMake/JNI bridge to llama.cpp.
+The HONOR 300 Ultra crash report identifies an uncaught C++ `std::out_of_range: unordered_map::at: key not found` from the `ggml-vulkan` path during `llama_decode`. The matching Adreno Vulkan failure class is documented in upstream llama.cpp issue #12421: a Vulkan compute-pipeline creation failure followed by the same uncaught map lookup exception.
 
-Upstream references:
-- https://github.com/ggml-org/llama.cpp/tree/master/examples/llama.android
-- https://github.com/ggml-org/llama.cpp/blob/master/docs/android.md
-- https://github.com/ggml-org/llama.cpp/blob/master/docs/backend/OPENCL.md
+The safe-fallback branch therefore makes two explicit changes:
 
-## Device target
+- `NOVA_ENABLE_VULKAN` is OFF by default; the Android build does not package/activate the ggml Vulkan backend unless explicitly opted in.
+- `n_gpu_layers` is set to zero and diagnostics identify the backend as `CPU_STABLE_FALLBACK`.
+- Native model/context creation and each decode call are guarded against C++ exceptions so exceptions that reach the JNI caller are converted to logged failures rather than escaping the JNI boundary.
 
-Initial target: HONOR 300 Ultra, Snapdragon 8 Gen 3, Adreno 750, Android 16, 12 GB physical RAM.
+This is a containment/stability fix, not a claim that Adreno Vulkan is repaired. GPU acceleration must remain disabled until a patched backend passes real-device load, prompt-decode, generation, cancellation, and thermal tests.
 
-Build target: `arm64-v8a`, Android API 28 minimum for the existing NOVA app. The upstream sample currently sets a higher minSdk, so its Gradle configuration must be adapted rather than copied blindly.
+## Device and model
 
-## Backend strategy
+Target: HONOR 300 Ultra, Snapdragon 8 Gen 3, Adreno 750, Android 16, 12 GB RAM.
+Model target: Qwen3-8B Instruct GGUF Q4_K_M; the model is imported separately and is not bundled in the APK.
 
-1. First produce a portable arm64-v8a CPU build and verify end-to-end inference.
-2. Add the llama.cpp OpenCL backend as a separate Android build variant after the CPU path works.
-3. Detect backend availability at runtime; never claim GPU acceleration unless the selected backend is actually active.
-4. Keep CPU fallback available when OpenCL is unavailable or unstable.
+## Acceptance gates
 
-The upstream OpenCL backend documentation lists Android support verified on Snapdragon 8 Gen 3. Device-specific performance still requires testing on the actual HONOR handset.
+- [ ] CI builds the arm64 APK with Vulkan disabled by default.
+- [ ] APK installs and launches on the HONOR 300 Ultra.
+- [ ] Qwen3-8B Q4_K_M loads without crash or memory exhaustion.
+- [ ] With networking disabled, a Chinese prompt produces a real streamed answer.
+- [ ] Diagnostics report `CPU_STABLE_FALLBACK` and zero GPU layers.
+- [ ] Cancellation and unload release native resources.
+- [ ] A separate Vulkan experiment passes on-device before Vulkan is re-enabled.
 
-## NOVA integration contract
+## Re-enabling Vulkan
 
-Adapt the upstream engine behind NOVA's existing `InferenceEngine` interface:
-- Load/unload a selected GGUF model from app-private storage.
-- Keep inference off the main thread.
-- Stream generated text to the Compose UI.
-- Support cancellation and explicit error states.
-- Persist both user and assistant messages in the existing SQLite store.
-- Keep model files outside the APK; import through Android's document picker and copy into app-private model storage.
-- Never return canned or placeholder answers as if they were model output.
-
-## Initial model and memory policy
-
-Start with a small 1B–3B-class instruct model in a suitable GGUF quantization, with a conservative context length (initially 2K–4K). Confirm actual RAM use, load time, generation speed, thermal behavior, and stability before increasing model size or context. Do not count Android RAM expansion as physical memory.
-
-## Build and acceptance gates
-
-- CI builds the native arm64 library and debug APK reproducibly.
-- APK installs and launches on the target phone.
-- User can import a GGUF file and see model metadata.
-- Model loads without crashing or exhausting memory.
-- A Chinese prompt produces a real streamed answer with networking disabled.
-- Both sides of the exchange survive app restart.
-- Backend status is reported honestly (CPU or OpenCL).
-- Cancellation and unload release native resources.
-
-Until these gates pass on the physical phone, local inference remains marked as experimental and not yet supported.
+Only set `-DNOVA_ENABLE_VULKAN=ON` for a dedicated experiment build after the Adreno backend fix is verified. Do not use that build as the stable daily driver before the physical-device acceptance gates pass.
