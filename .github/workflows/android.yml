@@ -44,6 +44,18 @@ jobs:
           gradle-version: "8.11.1"
       - name: Clean stale Android native build cache
         run: rm -rf app/.cxx app/build/intermediates/cxx
+      - name: Add swap space for Vulkan shader compilation
+        if: always()
+        shell: bash
+        run: |
+          if ! swapon --show | grep -q /swapfile; then
+            sudo fallocate -l 8G /swapfile
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            sudo swapon /swapfile
+          fi
+          free -h
+          swapon --show
       - name: Build debug APK
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
