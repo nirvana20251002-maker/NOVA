@@ -266,6 +266,42 @@ if(ANDROID AND GGML_VULKAN)
     message(FATAL_ERROR "NOVA: obsolete device-wide descriptor requirements map remains")
   endif()
   message(STATUS "NOVA: upstream Vulkan context isolation and queue synchronization verified")
+
+  # Android's NDK Vulkan loader only exports the Vulkan 1.0 link-time symbols.
+  # vkResetQueryPool is a Vulkan 1.2 host command and cannot be linked directly
+  # on the API 28 baseline. Reset the timestamp pool in the command buffer
+  # instead; vkCmdResetQueryPool is Vulkan 1.0 and preserves the query ordering.
+  set(_nova_vk_query_reset_source [=[
+        ctx->device->device.resetQueryPool(ctx->device->query_pool, 0, cgraph->n_nodes+1);
+
+        GGML_ASSERT(ctx->compute_ctx.expired());
+        compute_ctx = ggml_vk_create_context(ctx, ctx->compute_cmd_pool);
+        ctx->compute_ctx = compute_ctx;
+        ggml_vk_ctx_begin(ctx->device, compute_ctx);
+]=])
+  string(FIND "${_nova_vk_backported}" "${_nova_vk_query_reset_source}" _nova_vk_query_reset_pos)
+  if(_nova_vk_query_reset_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: expected host query reset block not found in pinned llama.cpp")
+  endif()
+  set(_nova_vk_query_reset_replacement [=[
+        GGML_ASSERT(ctx->compute_ctx.expired());
+        compute_ctx = ggml_vk_create_context(ctx, ctx->compute_cmd_pool);
+        ctx->compute_ctx = compute_ctx;
+        ggml_vk_ctx_begin(ctx->device, compute_ctx);
+        vkCmdResetQueryPool(
+            static_cast<VkCommandBuffer>(compute_ctx->s->buffer),
+            static_cast<VkQueryPool>(ctx->device->query_pool),
+            0, cgraph->n_nodes + 1);
+]=])
+  string(REPLACE "${_nova_vk_query_reset_source}" "${_nova_vk_query_reset_replacement}" _nova_vk_backported "${_nova_vk_backported}")
+  file(WRITE "${_nova_vk_source}" "${_nova_vk_backported}")
+  file(READ "${_nova_vk_source}" _nova_vk_query_reset_verify)
+  string(FIND "${_nova_vk_query_reset_verify}" "vkCmdResetQueryPool(" _nova_vk_cmd_reset_pos)
+  string(FIND "${_nova_vk_query_reset_verify}" "device.resetQueryPool(" _nova_vk_host_reset_pos)
+  if(_nova_vk_cmd_reset_pos EQUAL -1 OR NOT _nova_vk_host_reset_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: Android Vulkan query reset compatibility patch verification failed")
+  endif()
+  message(STATUS "NOVA: Android query reset uses Vulkan 1.0 command-buffer API")
 endif()
 
 
