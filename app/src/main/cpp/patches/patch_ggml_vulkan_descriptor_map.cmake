@@ -74,7 +74,7 @@ if(_cleanup_pos EQUAL -1)
 endif()
 string(REPLACE "${_old_cleanup}" "${_new_cleanup}" _source "${_source}")
 
-string(REGEX REPLACE "\\n    ctx->device->pipeline_descriptor_set_requirements.clear\\(\\);\\n" "\\n" _source "${_source}")
+string(REPLACE "\n    ctx->device->pipeline_descriptor_set_requirements.clear();\n" "\n" _source "${_source}")
 
 file(WRITE "${NOVA_VULKAN_SOURCE}" "${_source}")
 file(READ "${NOVA_VULKAN_SOURCE}" _verify)
