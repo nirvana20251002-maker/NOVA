@@ -224,22 +224,9 @@ message(STATUS "NOVA: patched Vulkan shader generator to use posix_spawn")
     message(FATAL_ERROR "NOVA: upstream Vulkan shader generator COMMAND pattern changed")
   endif()
   string(REPLACE "${_nova_generator_command}" "${_nova_generator_command_limited}" _nova_vk_cmake_src "${_nova_vk_cmake_src}")
-  set(_nova_build_command [=[BUILD_COMMAND ${CMAKE_COMMAND} --build .]=])
-  string(FIND "${_nova_vk_cmake_src}" "${_nova_build_command}" _nova_build_command_pos)
-  if(_nova_build_command_pos EQUAL -1)
-    message(FATAL_ERROR "NOVA: upstream Vulkan ExternalProject BUILD_COMMAND pattern changed")
-  endif()
-  set(_nova_patch_command "PATCH_COMMAND ${CMAKE_COMMAND} -DNOVA_SHADER_SOURCE=${_nova_vk_gen} -P ${_nova_patch_script}")
-  string(REPLACE
-    "${_nova_build_command}"
-    "${_nova_patch_command}\n        ${_nova_build_command_limited}"
-    _nova_vk_cmake_src "${_nova_vk_cmake_src}")
+  file(WRITE "${_nova_vk_cmake}" "${_nova_vk_cmake_src}")
   file(WRITE "${_nova_vk_cmake}" "${_nova_vk_cmake_src}")
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_verify)
-  string(FIND "${_nova_vk_cmake_verify}" "${_nova_patch_command}" _nova_patch_hook_pos)
-  if(_nova_patch_hook_pos EQUAL -1)
-    message(FATAL_ERROR "NOVA: ExternalProject patch hook insertion failed")
-  endif()
   string(FIND "${_nova_vk_cmake_verify}" "${_nova_generator_command_limited}" _nova_generator_command_verify)
   if(_nova_generator_command_verify EQUAL -1)
     message(FATAL_ERROR "NOVA: shader generator environment injection verification failed")
@@ -258,18 +245,8 @@ if(ANDROID AND GGML_VULKAN)
   include_directories(BEFORE "${NOVA_VULKAN_HEADERS_DIR}")
 endif()
 
-if(ANDROID AND GGML_VULKAN)
-  # Backport descriptor-map synchronization for the pinned b5401 Vulkan backend.
-  execute_process(
-    COMMAND ${CMAKE_COMMAND}
-      -DNOVA_VULKAN_SOURCE=${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-      -P ${CMAKE_CURRENT_LIST_DIR}/patches/patch_ggml_vulkan_descriptor_map.cmake
-    RESULT_VARIABLE NOVA_VK_MAP_PATCH_RESULT
-  )
-  if(NOT NOVA_VK_MAP_PATCH_RESULT EQUAL 0)
-    message(FATAL_ERROR "NOVA: Vulkan descriptor-map synchronization patch failed")
-  endif()
-endif()
+# The former device-wide descriptor-map mutex patch is intentionally removed.
+# It is not a context-isolation fix and must not be applied to the Vulkan backend.
 
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
