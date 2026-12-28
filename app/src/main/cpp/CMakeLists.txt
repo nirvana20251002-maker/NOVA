@@ -19,6 +19,19 @@ if(ANDROID)
   message(STATUS "NOVA: Android Debug native code uses -O3 (debug symbols retained)")
 endif()
 
+# OpenCL test build: GPU through the phone's own Adreno OpenCL driver.
+set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+set(GGML_OPENCL ON CACHE BOOL "" FORCE)
+set(GGML_OPENCL_EMBED_KERNELS ON CACHE BOOL "" FORCE)
+set(GGML_OPENCL_USE_ADRENO_KERNELS ON CACHE BOOL "" FORCE)
+set(GGML_OPENCL_USE_ADRENO_BIN_KERNELS OFF CACHE BOOL "" FORCE)
+# Headers and a link-time libOpenCL.so are prepared by the CI workflow.
+if(NOT DEFINED ENV{NOVA_OPENCL_DIR})
+  message(FATAL_ERROR "NOVA_OPENCL_DIR is not set")
+endif()
+set(OpenCL_INCLUDE_DIR "$ENV{NOVA_OPENCL_DIR}/include" CACHE PATH "" FORCE)
+set(OpenCL_LIBRARY "$ENV{NOVA_OPENCL_DIR}/lib/libOpenCL.so" CACHE FILEPATH "" FORCE)
+
 include(FetchContent)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -28,7 +41,7 @@ set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(llama
   GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-  GIT_TAG b5401
+  GIT_TAG b13732
   GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(llama)

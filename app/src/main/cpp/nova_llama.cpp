@@ -10,10 +10,13 @@
 #include <cstdarg>
 #include <cstdio>
 #include <thread>
+#include <exception>
 #include "llama.h"
+#include "ggml-backend.h"
 
 static std::mutex g_diag_mutex;
 static std::string g_diag_log;
+static FILE * g_log_file = nullptr; // survives a native crash
 static void nova_log(int priority, const char * format, ...) {
     char line[1200];
     va_list args;
@@ -23,10 +26,15 @@ static void nova_log(int priority, const char * format, ...) {
     __android_log_write(priority, "NOVA-LLAMA", line);
     std::lock_guard<std::mutex> lock(g_diag_mutex);
     g_diag_log.append(line).append("\n");
+    if (g_log_file) { fprintf(g_log_file, "%s\n", line); fflush(g_log_file); }
     if (g_diag_log.size() > 128 * 1024) g_diag_log.erase(0, g_diag_log.size() - 96 * 1024);
 }
 #define NOVA_LOGI(...) nova_log(ANDROID_LOG_INFO, __VA_ARGS__)
 #define NOVA_LOGE(...) nova_log(ANDROID_LOG_ERROR, __VA_ARGS__)
+
+static void nova_llama_log(ggml_log_level level, const char * text, void *) {
+    if (level != GGML_LOG_LEVEL_DEBUG && level != GGML_LOG_LEVEL_CONT) nova_log(ANDROID_LOG_INFO, "%s", text);
+}
 
 static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
@@ -40,6 +48,11 @@ static bool nova_abort_callback(void *) {
     return g_cancel_requested.load(std::memory_order_relaxed);
 }
 
+
+static int nova_decode(llama_batch batch) {
+    try { return llama_decode(g_ctx, batch); }
+    catch (const std::exception & e) { NOVA_LOGE("decode exception: %s", e.what()); return -1; }
+}
 
 static std::string jstring_to_utf8(JNIEnv * env, jstring value) {
     if (!value) return {};
@@ -123,10 +136,27 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     std::call_once(g_backend_once, [] { llama_backend_init(); });
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
+    {
+        // <files>/models/x.gguf -> <files>/nova-opencl.log
+        const std::string dir = modelPath.substr(0, modelPath.find_last_of('/'));
+        const std::string logPath = dir + "/../nova-opencl.log";
+        std::lock_guard<std::mutex> diagLock(g_diag_mutex);
+        if (g_log_file) fclose(g_log_file);
+        g_log_file = fopen(logPath.c_str(), "w");
+    }
+    llama_log_set(nova_llama_log, nullptr);
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    mp.n_gpu_layers = 99; // offload all layers to the GPU
+    bool hasGpu = false;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        NOVA_LOGI("device %zu: %s (%s)", i, ggml_backend_dev_name(dev), ggml_backend_dev_description(dev));
+        if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU) hasGpu = true;
+    }
+    if (!hasGpu) { NOVA_LOGE("nativeLoad: no OpenCL GPU found"); return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: begin model load");
-    g_model = llama_model_load_from_file(modelPath.c_str(), mp);
+    try { g_model = llama_model_load_from_file(modelPath.c_str(), mp); }
+    catch (const std::exception & e) { NOVA_LOGE("model load exception: %s", e.what()); }
     if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: model loaded");
 
@@ -146,7 +176,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         (unsigned long long) llama_model_n_params(g_model),
         (unsigned long long) (llama_model_size(g_model) / (1024 * 1024)),
         inferenceThreads);
-    g_ctx = llama_init_from_model(g_model, cp);
+    try { g_ctx = llama_init_from_model(g_model, cp); }
+    catch (const std::exception & e) { NOVA_LOGE("context exception: %s", e.what()); }
     if (!g_ctx) { NOVA_LOGE("nativeLoad: context creation failed"); llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u threads=%d micro_batch=%u",
         llama_n_ctx(g_ctx), llama_n_batch(g_ctx), inferenceThreads, cp.n_ubatch);
@@ -170,7 +201,6 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jstring prompt, jint maxTokens, jobject callback) {
     {
         std::lock_guard<std::mutex> diagLock(g_diag_mutex);
-        g_diag_log.clear();
         g_diag_log.append("NOVA native inference diagnostics\\n");
     }
     g_cancel_requested.store(false, std::memory_order_relaxed);
@@ -209,7 +239,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     if (env->ExceptionCheck()) { env->ExceptionClear(); onToken = nullptr; }
 
     llama_sampler_reset(g_sampler);
-    llama_kv_self_clear(g_ctx);
+    llama_memory_clear(llama_get_memory(g_ctx), true);
     constexpr int PROMPT_CHUNK_TOKENS = 128;
     NOVA_LOGI("nativeGenerate: prompt decode begin chunks=%d chunk_size=%d", (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS, PROMPT_CHUNK_TOKENS);
     const auto promptStart = std::chrono::steady_clock::now();
@@ -222,7 +252,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         const int count = std::min(PROMPT_CHUNK_TOKENS, tokenized - offset);
         llama_batch promptBatch = llama_batch_get_one(tokens.data() + offset, count);
         const auto chunkStart = std::chrono::steady_clock::now();
-        const int decodeStatus = llama_decode(g_ctx, promptBatch);
+        const int decodeStatus = nova_decode(promptBatch);
         const auto chunkMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - chunkStart).count();
         NOVA_LOGI("nativeGenerate: prompt chunk offset=%d count=%d status=%d elapsed_ms=%lld", offset, count, decodeStatus, (long long) chunkMs);
         if (decodeStatus != 0) {
@@ -271,7 +301,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         llama_token next = id;
         llama_batch batch = llama_batch_get_one(&next, 1);
         const auto tokenDecodeStart = std::chrono::steady_clock::now();
-        const int tokenDecodeStatus = llama_decode(g_ctx, batch);
+        const int tokenDecodeStatus = nova_decode(batch);
         const auto tokenDecodeMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tokenDecodeStart).count();
         if (i < 3 || (i + 1) % 16 == 0) NOVA_LOGI("nativeGenerate: token decode index=%d status=%d elapsed_ms=%lld", i, tokenDecodeStatus, (long long) tokenDecodeMs);
         if (tokenDecodeStatus != 0) {
