@@ -142,11 +142,24 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         const std::string logPath = dir + "/../nova-opencl.log";
         std::lock_guard<std::mutex> diagLock(g_diag_mutex);
         if (g_log_file) fclose(g_log_file);
-        g_log_file = fopen(logPath.c_str(), "w");
+        // Append, so a crash log survives the automatic reload on next start.
+        g_log_file = fopen(logPath.c_str(), "a");
+        if (g_log_file && fseek(g_log_file, 0, SEEK_END) == 0 && ftell(g_log_file) > 1024 * 1024) {
+            g_log_file = freopen(logPath.c_str(), "w", g_log_file);
+        }
+        if (g_log_file) { fputs("\n===== new session =====\n", g_log_file); fflush(g_log_file); }
     }
     llama_log_set(nova_llama_log, nullptr);
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 99; // offload all layers to the GPU
+    mp.n_gpu_layers = 18; // diagnostic: offload about half of the layers
+    static int lastStep;
+    lastStep = -1;
+    mp.progress_callback = [](float p, void *) -> bool {
+        const int step = static_cast<int>(p * 20);
+        if (step != lastStep) { lastStep = step; NOVA_LOGI("load progress %d%%", step * 5); }
+        return true;
+    };
+    NOVA_LOGI("gpu layers requested: %d", mp.n_gpu_layers);
     bool hasGpu = false;
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
         ggml_backend_dev_t dev = ggml_backend_dev_get(i);
@@ -176,8 +189,10 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         (unsigned long long) llama_model_n_params(g_model),
         (unsigned long long) (llama_model_size(g_model) / (1024 * 1024)),
         inferenceThreads);
+    NOVA_LOGI("model loaded, creating context");
     try { g_ctx = llama_init_from_model(g_model, cp); }
     catch (const std::exception & e) { NOVA_LOGE("context exception: %s", e.what()); }
+    if (g_ctx) NOVA_LOGI("context ready");
     if (!g_ctx) { NOVA_LOGE("nativeLoad: context creation failed"); llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: context ready n_ctx=%u n_batch=%u threads=%d micro_batch=%u",
         llama_n_ctx(g_ctx), llama_n_batch(g_ctx), inferenceThreads, cp.n_ubatch);
