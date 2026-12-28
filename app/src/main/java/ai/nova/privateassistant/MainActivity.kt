@@ -46,12 +46,16 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
     suspend fun loadModel(path: String) {
         busy = true
         status = "正在加载模型…"
+        val prefs = context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE)
+        // Stays true if the process crashes during load, to avoid a crash loop.
+        prefs.edit().putBoolean("loading", true).commit()
         val result = engine.load(path)
+        prefs.edit().putBoolean("loading", false).commit()
         if (result.isSuccess) {
             modelPath = path
             context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE)
                 .edit().putString("model_path", path).apply()
-            status = "模型已加载 · 本地 CPU 推理"
+            status = "模型已加载 · OpenCL GPU 测试"
         } else {
             status = "加载失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
         }
@@ -60,7 +64,9 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
 
     val diagnosticExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) scope.launch {
-            val report = engine.diagnostics()
+            val log = File(context.filesDir, "nova-opencl.log")
+            val report = engine.diagnostics() + "\n--- 日志文件 ---\n" +
+                withContext(Dispatchers.IO) { if (log.exists()) log.readText().takeLast(200_000) else "无" }
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
                     requireNotNull(context.contentResolver.openOutputStream(uri)) { "无法创建诊断文件" }
@@ -102,7 +108,9 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
         messages.addAll(withContext(Dispatchers.IO) { store.getMessages() })
     }
     LaunchedEffect(savedModelPath) {
-        if (!savedModelPath.isNullOrBlank() && File(savedModelPath).canRead()) loadModel(savedModelPath)
+        val crashed = context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE).getBoolean("loading", false)
+        if (crashed) status = "上次加载时闪退了，请先导出诊断日志"
+        else if (!savedModelPath.isNullOrBlank() && File(savedModelPath).canRead()) loadModel(savedModelPath)
     }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -198,7 +206,7 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                             status = when {
                                                 failure is kotlinx.coroutines.CancellationException -> "已停止生成 · 已保存已生成内容"
                                                 failure != null -> "生成中断 · 已保存已生成内容：${failure.message ?: "未知错误"}"
-                                                else -> "模型已加载 · 本地 CPU 推理"
+                                                else -> "模型已加载 · OpenCL GPU 测试"
                                             }
                                         } else {
                                             val index = messages.indexOfFirst { it.id == replyId }
