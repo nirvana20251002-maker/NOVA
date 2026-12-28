@@ -25,9 +25,12 @@ endif()
 # Keep debug symbols while optimizing native code; llama.cpp does nearly all
 # model computation in native libraries.
 if(ANDROID)
-  string(APPEND CMAKE_C_FLAGS_DEBUG " -O3")
-  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O3")
-  message(STATUS "NOVA: Android Debug native code uses -O3 (debug symbols retained)")
+  # Keep Android native compilation tractable on hosted CI runners. Vulkan
+  # compute shaders are compiled separately; -O1 preserves useful native
+  # optimization without the very high compile-time cost of -O3.
+  string(APPEND CMAKE_C_FLAGS_DEBUG " -O1")
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O1")
+  message(STATUS "NOVA: Android Debug native code uses -O1 (debug symbols retained)")
 endif()
 
 include(FetchContent)
@@ -224,7 +227,6 @@ message(STATUS "NOVA: patched Vulkan shader generator to use posix_spawn")
     message(FATAL_ERROR "NOVA: upstream Vulkan shader generator COMMAND pattern changed")
   endif()
   string(REPLACE "${_nova_generator_command}" "${_nova_generator_command_limited}" _nova_vk_cmake_src "${_nova_vk_cmake_src}")
-  file(WRITE "${_nova_vk_cmake}" "${_nova_vk_cmake_src}")
   file(WRITE "${_nova_vk_cmake}" "${_nova_vk_cmake_src}")
   file(READ "${_nova_vk_cmake}" _nova_vk_cmake_verify)
   string(FIND "${_nova_vk_cmake_verify}" "${_nova_generator_command_limited}" _nova_generator_command_verify)
