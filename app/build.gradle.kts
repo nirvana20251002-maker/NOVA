@@ -11,8 +11,9 @@ android {
         applicationId = "ai.nova.privateassistant"
         minSdk = 28
         targetSdk = 35
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
+        applicationIdSuffix = ".opencl" // installs next to the CPU app
         versionCode = 3
         versionName = "0.1.2"
     }
@@ -24,6 +25,8 @@ android {
             keyPassword = "android"
         }
     }
+    // The phone's vendor libOpenCL.so must be used, never a bundled one.
+    packaging { jniLibs { excludes += "**/libOpenCL.so" } }
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("debug") }
         release { isMinifyEnabled = false }
