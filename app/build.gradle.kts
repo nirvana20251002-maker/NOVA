@@ -7,14 +7,18 @@ android {
     namespace = "ai.nova.privateassistant"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "ai.nova.privateassistant"
         minSdk = 28
         targetSdk = 35
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
-        versionCode = 3
-        versionName = "0.1.2"
+        val gitCommit = System.getenv("GITHUB_SHA")?.take(7) ?: "local"
+        val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = 4 + runNumber
+        versionName = "0.1.3-$gitCommit"
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
     }
     signingConfigs {
         getByName("debug") {
