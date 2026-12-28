@@ -247,19 +247,49 @@ if(ANDROID AND GGML_VULKAN)
   include_directories(BEFORE "${NOVA_VULKAN_HEADERS_DIR}")
 endif()
 
-# Stage 1 guard for b5401's device-wide descriptor maps. This prevents concurrent
-# request/allocation/cleanup mutation; full per-context descriptor ownership remains
-# a separate required backport before declaring the Vulkan lifecycle fix complete.
 if(ANDROID AND GGML_VULKAN)
-  execute_process(
-    COMMAND ${CMAKE_COMMAND}
-      -DNOVA_VULKAN_SOURCE=${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-      -P ${CMAKE_CURRENT_LIST_DIR}/patches/patch_ggml_vulkan_descriptor_map.cmake
-    RESULT_VARIABLE NOVA_VK_MAP_PATCH_RESULT
-  )
-  if(NOT NOVA_VK_MAP_PATCH_RESULT EQUAL 0)
-    message(FATAL_ERROR "NOVA: Vulkan descriptor-map synchronization patch failed")
+  # Apply upstream Vulkan context-isolation fixes to pinned llama.cpp b5401.
+  # The patches are intentionally ordered by dependency and checked before application.
+  set(_nova_vk_patch_dir "${CMAKE_CURRENT_LIST_DIR}/patches/upstream")
+  set(_nova_vk_source "${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+  foreach(_patch
+      "${_nova_vk_patch_dir}/14109-descriptor-context.patch"
+      "${_nova_vk_patch_dir}/14116-command-pools-context.patch"
+      "${_nova_vk_patch_dir}/14127-queue-submit-mutex.patch")
+    execute_process(
+      COMMAND git apply --check "${_patch}"
+      WORKING_DIRECTORY "${llama_SOURCE_DIR}"
+      RESULT_VARIABLE _patch_check
+      ERROR_VARIABLE _patch_check_error
+    )
+    if(NOT _patch_check EQUAL 0)
+      message(FATAL_ERROR "NOVA: Vulkan backport mismatch: ${_patch}\\n${_patch_check_error}")
+    endif()
+    execute_process(
+      COMMAND git apply "${_patch}"
+      WORKING_DIRECTORY "${llama_SOURCE_DIR}"
+      RESULT_VARIABLE _patch_apply
+      ERROR_VARIABLE _patch_apply_error
+    )
+    if(NOT _patch_apply EQUAL 0)
+      message(FATAL_ERROR "NOVA: Vulkan backport failed: ${_patch}\\n${_patch_apply_error}")
+    endif()
+  endforeach()
+  file(READ "${_nova_vk_source}" _nova_vk_backported)
+  foreach(_required
+      "ctx->pipeline_descriptor_set_requirements"
+      "ctx->compute_cmd_pool"
+      "static std::mutex queue_mutex")
+    string(FIND "${_nova_vk_backported}" "${_required}" _required_pos)
+    if(_required_pos EQUAL -1)
+      message(FATAL_ERROR "NOVA: missing required Vulkan isolation change: ${_required}")
+    endif()
+  endforeach()
+  string(FIND "${_nova_vk_backported}" "device->pipeline_descriptor_set_requirements" _old_shared_map)
+  if(NOT _old_shared_map EQUAL -1)
+    message(FATAL_ERROR "NOVA: obsolete device-wide descriptor requirements map remains")
   endif()
+  message(STATUS "NOVA: descriptor pools, command pools, and queue submissions are context-safe")
 endif()
 
 
