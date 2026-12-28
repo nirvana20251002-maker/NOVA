@@ -11,7 +11,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    # Setup and dependency installation are outside the strict 120-second build budget.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned Khronos Vulkan-Headers
