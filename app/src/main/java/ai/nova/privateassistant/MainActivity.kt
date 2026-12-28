@@ -48,9 +48,9 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
         status = "正在加载模型…"
         val prefs = context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE)
         // Stays true if the process crashes during load, to avoid a crash loop.
-        prefs.edit().putBoolean("loading", true).commit()
+        prefs.edit().putBoolean("loading_v2", true).commit()
         val result = engine.load(path)
-        prefs.edit().putBoolean("loading", false).commit()
+        prefs.edit().putBoolean("loading_v2", false).commit()
         if (result.isSuccess) {
             modelPath = path
             context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE)
@@ -108,7 +108,7 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
         messages.addAll(withContext(Dispatchers.IO) { store.getMessages() })
     }
     LaunchedEffect(savedModelPath) {
-        val crashed = context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE).getBoolean("loading", false)
+        val crashed = context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE).getBoolean("loading_v2", false)
         if (crashed) status = "上次加载时闪退了，请先导出诊断日志"
         else if (!savedModelPath.isNullOrBlank() && File(savedModelPath).canRead()) loadModel(savedModelPath)
     }
