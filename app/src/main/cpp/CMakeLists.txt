@@ -42,8 +42,8 @@ set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(llama
   GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-  GIT_TAG b5401
-  GIT_SHALLOW TRUE
+  GIT_TAG c89c2d1ab94b11845240b7d3313c87691ea18d88
+  # Pin the upstream context-safety fixes; commit hashes cannot use GIT_SHALLOW.
 )
 
 # Populate llama.cpp first, patch its shader generator, then add its CMake
@@ -248,33 +248,9 @@ if(ANDROID AND GGML_VULKAN)
 endif()
 
 if(ANDROID AND GGML_VULKAN)
-  # Apply upstream Vulkan context-isolation fixes to pinned llama.cpp b5401.
-  # The patches are intentionally ordered by dependency and checked before application.
-  set(_nova_vk_patch_dir "${CMAKE_CURRENT_LIST_DIR}/patches/upstream")
+  # The pinned upstream commit includes llama.cpp PRs #14109, #14116 and #14127.
+  # Verify that the context-local descriptor/command pools and queue mutex are present.
   set(_nova_vk_source "${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
-  foreach(_patch
-      "${_nova_vk_patch_dir}/14109-descriptor-context.patch"
-      "${_nova_vk_patch_dir}/14116-command-pools-context.patch"
-      "${_nova_vk_patch_dir}/14127-queue-submit-mutex.patch")
-    execute_process(
-      COMMAND git apply --check "${_patch}"
-      WORKING_DIRECTORY "${llama_SOURCE_DIR}"
-      RESULT_VARIABLE _patch_check
-      ERROR_VARIABLE _patch_check_error
-    )
-    if(NOT _patch_check EQUAL 0)
-      message(FATAL_ERROR "NOVA: Vulkan backport mismatch: ${_patch}\\n${_patch_check_error}")
-    endif()
-    execute_process(
-      COMMAND git apply "${_patch}"
-      WORKING_DIRECTORY "${llama_SOURCE_DIR}"
-      RESULT_VARIABLE _patch_apply
-      ERROR_VARIABLE _patch_apply_error
-    )
-    if(NOT _patch_apply EQUAL 0)
-      message(FATAL_ERROR "NOVA: Vulkan backport failed: ${_patch}\\n${_patch_apply_error}")
-    endif()
-  endforeach()
   file(READ "${_nova_vk_source}" _nova_vk_backported)
   foreach(_required
       "ctx->pipeline_descriptor_set_requirements"
@@ -282,14 +258,14 @@ if(ANDROID AND GGML_VULKAN)
       "static std::mutex queue_mutex")
     string(FIND "${_nova_vk_backported}" "${_required}" _required_pos)
     if(_required_pos EQUAL -1)
-      message(FATAL_ERROR "NOVA: missing required Vulkan isolation change: ${_required}")
+      message(FATAL_ERROR "NOVA: pinned llama.cpp is missing Vulkan context-safety fix: ${_required}")
     endif()
   endforeach()
   string(FIND "${_nova_vk_backported}" "device->pipeline_descriptor_set_requirements" _old_shared_map)
   if(NOT _old_shared_map EQUAL -1)
     message(FATAL_ERROR "NOVA: obsolete device-wide descriptor requirements map remains")
   endif()
-  message(STATUS "NOVA: descriptor pools, command pools, and queue submissions are context-safe")
+  message(STATUS "NOVA: upstream Vulkan context isolation and queue synchronization verified")
 endif()
 
 
