@@ -1,7 +1,7 @@
 name: Android CI
 on:
   push:
-    branches: [main]
+    branches: [main, "test/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -32,6 +32,22 @@ jobs:
           yes | "$SDKMANAGER" --licenses
           set -o pipefail
           "$SDKMANAGER" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Prepare OpenCL headers and link library
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/opencl"
+          git clone --depth 1 -b v2024.10.24 https://github.com/KhronosGroup/OpenCL-Headers "$RUNNER_TEMP/clh"
+          git clone --depth 1 -b v2024.10.24 https://github.com/KhronosGroup/OpenCL-ICD-Loader "$RUNNER_TEMP/icd"
+          mkdir -p "$DIR/include" "$DIR/lib"
+          cp -r "$RUNNER_TEMP/clh/CL" "$DIR/include/"
+          cmake -S "$RUNNER_TEMP/icd" -B "$RUNNER_TEMP/icd-build" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DOPENCL_ICD_LOADER_HEADERS_DIR="$DIR/include" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/icd-build" -j
+          cp "$RUNNER_TEMP/icd-build/libOpenCL.so" "$DIR/lib/"
+          echo "NOVA_OPENCL_DIR=$DIR" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
@@ -40,5 +56,5 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: nova-debug-apk
+          name: nova-opencl-apk
           path: app/build/outputs/apk/debug/app-debug.apk
