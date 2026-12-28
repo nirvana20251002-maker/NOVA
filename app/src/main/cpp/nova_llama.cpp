@@ -185,6 +185,9 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     cp.n_ubatch = 32;
     NOVA_LOGI("nativeLoad: llama.cpp system_info=%s", llama_print_system_info());
     cp.abort_callback = nova_abort_callback;
+    // Test: the Adreno E031 compiler has known trouble with OpenCL flash attention.
+    cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    NOVA_LOGI("flash attention: disabled");
     NOVA_LOGI("nativeLoad: model params=%llu size_mb=%llu cpu_threads=%d",
         (unsigned long long) llama_model_n_params(g_model),
         (unsigned long long) (llama_model_size(g_model) / (1024 * 1024)),
@@ -314,6 +317,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
             }
         }
         llama_token next = id;
+        if (i < 3) NOVA_LOGI("nativeGenerate: token decode begin index=%d", i);
         llama_batch batch = llama_batch_get_one(&next, 1);
         const auto tokenDecodeStart = std::chrono::steady_clock::now();
         const int tokenDecodeStatus = nova_decode(batch);
