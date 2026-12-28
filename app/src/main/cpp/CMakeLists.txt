@@ -245,8 +245,21 @@ if(ANDROID AND GGML_VULKAN)
   include_directories(BEFORE "${NOVA_VULKAN_HEADERS_DIR}")
 endif()
 
-# The former device-wide descriptor-map mutex patch is intentionally removed.
-# It is not a context-isolation fix and must not be applied to the Vulkan backend.
+# Stage 1 guard for b5401's device-wide descriptor maps. This prevents concurrent
+# request/allocation/cleanup mutation; full per-context descriptor ownership remains
+# a separate required backport before declaring the Vulkan lifecycle fix complete.
+if(ANDROID AND GGML_VULKAN)
+  execute_process(
+    COMMAND ${CMAKE_COMMAND}
+      -DNOVA_VULKAN_SOURCE=${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+      -P ${CMAKE_CURRENT_LIST_DIR}/patches/patch_ggml_vulkan_descriptor_map.cmake
+    RESULT_VARIABLE NOVA_VK_MAP_PATCH_RESULT
+  )
+  if(NOT NOVA_VK_MAP_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "NOVA: Vulkan descriptor-map synchronization patch failed")
+  endif()
+endif()
+
 
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
