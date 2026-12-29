@@ -160,6 +160,11 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         return true;
     };
     NOVA_LOGI("gpu layers requested: %d", mp.n_gpu_layers);
+    // Android killed the app for low memory: map CPU weights from the file
+    // (reclaimable) and do not make a second, repacked copy of them in RAM.
+    mp.load_mode = LLAMA_LOAD_MODE_MMAP;
+    mp.use_extra_bufts = false;
+    NOVA_LOGI("memory saving: mmap on, repack off");
     bool hasGpu = false;
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
         ggml_backend_dev_t dev = ggml_backend_dev_get(i);
