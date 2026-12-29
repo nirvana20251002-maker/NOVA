@@ -67,6 +67,33 @@ jobs:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
           GGML_VULKAN_SHADER_CONCURRENCY: 1
         run: gradle --max-workers=2 assembleDebug
+      - name: Package unstripped ARM64 native symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native-symbols
+          find app/.cxx/Debug app/build/intermediates/cxx/Debug -type f -name '*.so' -print 2>/dev/null | while IFS= read -r file; do
+            case "$file" in
+              *arm64-v8a*)
+                mkdir -p "native-symbols/$(dirname "$file")"
+                cp "$file" "native-symbols/$file"
+                ;;
+            esac
+          done
+          find native-symbols -type f -name '*.so' -print
+          test -n "$(find native-symbols -type f -name '*.so' -print -quit)"
+          printf 'commit=%s\\nrun_number=%s\\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > native-symbols/BUILD.txt
+          NDK_LLVM="$(find "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt" -type f -name llvm-readelf | head -n 1)"
+          while IFS= read -r file; do
+            echo "===== $file ====="
+            "$NDK_LLVM" -n "$file" | grep -A2 'Build ID' || true
+          done < <(find native-symbols -type f -name '*.so' | sort)
+      - name: Upload unstripped ARM64 native symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-native-symbols
+          path: native-symbols/
+          retention-days: 30
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
