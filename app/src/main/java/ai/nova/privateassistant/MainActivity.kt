@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
 private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val engine = remember { LlamaCppEngine() }
+    val engine = remember { LlamaCppEngine(context.applicationContext) }
     val messages = remember { mutableStateListOf<ChatMessage>() }
     var draft by remember { mutableStateOf("") }
     var modelPath by remember { mutableStateOf(savedModelPath) }
@@ -51,7 +51,7 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
             modelPath = path
             context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE)
                 .edit().putString("model_path", path).apply()
-            status = "模型已加载 · 本地 CPU 推理"
+            status = "模型已加载 · Vulkan GPU 分层加速已请求，实际卸载待真机确认"
         } else {
             status = "加载失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
         }
@@ -198,7 +198,7 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                                             status = when {
                                                 failure is kotlinx.coroutines.CancellationException -> "已停止生成 · 已保存已生成内容"
                                                 failure != null -> "生成中断 · 已保存已生成内容：${failure.message ?: "未知错误"}"
-                                                else -> "模型已加载 · 本地 CPU 推理"
+                                                else -> "模型已加载 · Vulkan GPU 分层加速已请求，实际卸载待真机确认"
                                             }
                                         } else {
                                             val index = messages.indexOfFirst { it.id == replyId }
