@@ -1,15 +1,31 @@
 package ai.nova.privateassistant
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** CPU baseline adapter with token-by-token output. */
-class LlamaCppEngine : InferenceEngine {
-    override val id: String = "llama.cpp-cpu"
+/** llama.cpp adapter; Vulkan is enabled in the native build and GPU layers are requested. */
+class LlamaCppEngine(context: Context) : InferenceEngine {
+    private val appContext = context.applicationContext
+    private val diagnosticPrefs = appContext.getSharedPreferences("nova_diagnostics", Context.MODE_PRIVATE)
+    override val id: String = "llama.cpp-vulkan-gpu-offload-requested"
     private var bridge: NovaLlama? = null
     private var loaded = false
-    @Volatile private var lastStage: String = "尚未开始推理"
+    @Volatile private var lastStage: String =
+        diagnosticPrefs.getString("last_stage", "尚未开始推理") ?: "尚未开始推理"
+
+    private fun markStage(value: String) {
+        lastStage = value
+        // commit() is intentional: the checkpoint must survive a native SIGSEGV/process death.
+        diagnosticPrefs.edit()
+            .putString("last_stage", value)
+            .putString("last_stage_time", java.time.Instant.now().toString())
+            .putString("build_commit", BuildConfig.GIT_COMMIT)
+            .putString("version_name", BuildConfig.VERSION_NAME)
+            .putInt("version_code", BuildConfig.VERSION_CODE)
+            .commit()
+    }
 
     override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
         runCatching { System.loadLibrary("nova-llama") }.isSuccess
@@ -29,6 +45,9 @@ class LlamaCppEngine : InferenceEngine {
             check(native.nativeLoad(modelPath)) { "模型加载失败，请检查 GGUF 格式和设备内存" }
             bridge = native
             loaded = true
+            // Do not overwrite last generation checkpoint here. On restart this is
+            // often an automatic model reload after a crash; preserve the failed stage.
+            lastStage = "nativeLoad: 模型与上下文加载完成（本次进程）"
         }
     }
 
@@ -36,10 +55,10 @@ class LlamaCppEngine : InferenceEngine {
         messages: List<ChatMessage>,
         onToken: (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
-        lastStage = "generate: 已进入引擎"
+        markStage("generate: 已进入引擎，准备检查模型状态")
         runCatching {
             check(loaded) { "请先加载模型" }
-            lastStage = "generate: 正在构建提示词"
+            markStage("generate: 正在构建提示词")
             val prompt = buildString {
                 append("<|im_start|>system\n")
                 append("你是 NOVA，一个严谨、诚实的中文私人 AI 助手。请直接回答用户的问题。\n/no_think")
@@ -50,26 +69,35 @@ class LlamaCppEngine : InferenceEngine {
                     .toList()
                     .takeLast(12)
                     .forEach { message ->
-                    val role = if (message.role == "assistant") "assistant" else "user"
-                    append("<|im_start|>").append(role).append('\n')
-                    append(message.content)
-                    append("<|im_end|>\n")
-                }
+                        val role = if (message.role == "assistant") "assistant" else "user"
+                        append("<|im_start|>").append(role).append('\n')
+                        append(message.content)
+                        append("<|im_end|>\n")
+                    }
                 append("<|im_start|>assistant\n")
             }
-            lastStage = "generate: 提示词完成，准备进入 JNI"
+            markStage("generate: 提示词完成，准备进入 JNI")
             val callback = object : NativeTokenCallback {
                 override fun onToken(token: String) {
                     if (token.isNotEmpty()) onToken.invoke(token)
                 }
             }
-            lastStage = "generate: 已调用 nativeGenerate，等待原生推理返回"
+            markStage("generate: 已调用 nativeGenerate，等待原生推理返回")
             val answer = requireNotNull(bridge).nativeGenerate(prompt, 256, callback)
-            lastStage = "generate: 原生推理已返回，正在处理结果"
+            markStage("generate: 原生推理已返回，正在处理结果")
             when {
-                answer.startsWith("!NOVA_ERROR!") -> error(answer.removePrefix("!NOVA_ERROR!"))
-                answer == "!NOVA_CANCELLED!" -> throw kotlinx.coroutines.CancellationException("生成已停止")
-                else -> answer
+                answer.startsWith("!NOVA_ERROR!") -> {
+                    markStage("generate: JNI 正常返回错误结果")
+                    error(answer.removePrefix("!NOVA_ERROR!"))
+                }
+                answer == "!NOVA_CANCELLED!" -> {
+                    markStage("generate: JNI 正常返回取消结果")
+                    throw kotlinx.coroutines.CancellationException("生成已停止")
+                }
+                else -> {
+                    markStage("generate: 推理完成")
+                    answer
+                }
             }
         }
     }
@@ -80,8 +108,26 @@ class LlamaCppEngine : InferenceEngine {
 
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
         val nativeLog = runCatching { bridge?.nativeGetDiagnostics() }.getOrNull()
-            ?: "原生推理日志暂不可用；请确认模型已加载并至少尝试发送一次消息。\n"
-        "NOVA 诊断报告\n时间：${java.time.Instant.now()}\n引擎：$id\n模型状态：${if (loaded) "已加载" else "未加载"}\n最近阶段：$lastStage\n\n$nativeLog"
+            ?: "原生进程内日志当前不可用；若此前发生过闪退，请以下方持久化阶段为准。"
+        val savedStage = diagnosticPrefs.getString("last_stage", lastStage) ?: lastStage
+        val savedTime = diagnosticPrefs.getString("last_stage_time", "未知")
+        val savedVersion = diagnosticPrefs.getString("version_name", BuildConfig.VERSION_NAME) ?: BuildConfig.VERSION_NAME
+        val savedCommit = diagnosticPrefs.getString("build_commit", BuildConfig.GIT_COMMIT) ?: BuildConfig.GIT_COMMIT
+        """
+        NOVA 诊断报告
+        时间：${java.time.Instant.now()}
+        当前应用版本：${BuildConfig.VERSION_NAME}
+        当前 versionCode：${BuildConfig.VERSION_CODE}
+        当前 Git commit：${BuildConfig.GIT_COMMIT}
+        上次阶段记录版本：$savedVersion
+        上次阶段记录 commit：$savedCommit
+        引擎标识：$id
+        当前进程模型状态：${if (loaded) "已加载" else "未加载"}
+        最近持久化推理阶段：$savedStage
+        阶段记录时间：$savedTime
+
+        $nativeLog
+        """.trimIndent()
     }
 
     override suspend fun unload() = withContext(Dispatchers.IO) {
