@@ -34,7 +34,7 @@ static llama_sampler * g_sampler = nullptr;
 static std::mutex g_mutex;
 static std::once_flag g_backend_once;
 static std::atomic<bool> g_cancel_requested{false};
-static constexpr int MAX_PROMPT_TOKENS = 1536;
+static constexpr int MAX_PROMPT_TOKENS = 768; // 1024-token context minus 256-token generation budget
 
 static bool nova_abort_callback(void *) {
     return g_cancel_requested.load(std::memory_order_relaxed);
@@ -124,14 +124,14 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
-    // Device-stability recovery: explicitly keep all model layers on CPU.
-    // Vulkan remains disabled until Adreno stability is validated independently.
+    // Keep the Adreno Vulkan path enabled while limiting the initial offload to
+    // eight layers. llama.cpp's backend logs are the authority for actual offload.
     constexpr int requestedGpuLayers = 8;
     mp.n_gpu_layers = requestedGpuLayers;
-    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=VULKAN_ADRENO_STAGED", requestedGpuLayers);
+    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=VULKAN", requestedGpuLayers);
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
     if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
-    NOVA_LOGI("nativeLoad: model loaded");
+    NOVA_LOGI("nativeLoad: model loaded; requested_gpu_layers=%d", requestedGpuLayers);
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 1024;
@@ -204,15 +204,24 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     tokens.resize(tokenized);
     NOVA_LOGI("nativeGenerate: prompt tokenized, tokens=%d", tokenized);
 
-    if ((int)tokens.size() > MAX_PROMPT_TOKENS) return env->NewStringUTF("!NOVA_ERROR!对话过长，请减少历史消息后重试");
-    if (tokens.empty() || tokens.size() >= 2048) return env->NewStringUTF("!NOVA_ERROR!对话过长，请缩短后重试");
+    const int contextTokens = static_cast<int>(llama_n_ctx(g_ctx));
+    const int generationBudget = std::max(1, std::min((int) maxTokens, 256));
+    const int promptLimit = std::min(MAX_PROMPT_TOKENS, contextTokens - generationBudget);
+    NOVA_LOGI("nativeGenerate: context guard prompt_tokens=%d prompt_limit=%d context=%d generation_budget=%d",
+        tokenized, promptLimit, contextTokens, generationBudget);
+    if (tokens.empty()) return env->NewStringUTF("!NOVA_ERROR!输入内容为空");
+    if (promptLimit <= 0 || tokenized > promptLimit)
+        return env->NewStringUTF("!NOVA_ERROR!对话过长，当前上下文最多容纳约 768 个输入 token，请减少历史消息后重试");
 
     jclass callbackClass = callback ? env->GetObjectClass(callback) : nullptr;
     jmethodID onToken = callbackClass ? env->GetMethodID(callbackClass, "onToken", "(Ljava/lang/String;)V") : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); onToken = nullptr; }
 
+    NOVA_LOGI("nativeGenerate: sampler reset begin");
     llama_sampler_reset(g_sampler);
+    NOVA_LOGI("nativeGenerate: sampler reset complete; KV clear begin");
     llama_kv_self_clear(g_ctx);
+    NOVA_LOGI("nativeGenerate: KV clear complete");
     constexpr int PROMPT_CHUNK_TOKENS = 64;
     NOVA_LOGI("nativeGenerate: prompt decode begin chunks=%d chunk_size=%d", (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS, PROMPT_CHUNK_TOKENS);
     const auto promptStart = std::chrono::steady_clock::now();
@@ -223,6 +232,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
             return env->NewStringUTF("!NOVA_CANCELLED!");
         }
         const int count = std::min(PROMPT_CHUNK_TOKENS, tokenized - offset);
+        // llama_batch_get_one tracks sequence-0 positions automatically across
+        // consecutive llama_decode calls; do not restart positions per chunk.
         llama_batch promptBatch = llama_batch_get_one(tokens.data() + offset, count);
         const auto chunkStart = std::chrono::steady_clock::now();
         const int decodeStatus = llama_decode(g_ctx, promptBatch);
@@ -244,7 +255,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
 
     std::string output;
     std::string pending;
-    const int limit = std::max(1, std::min((int)maxTokens, 256));
+    const int limit = generationBudget;
+    NOVA_LOGI("nativeGenerate: token generation begin max_tokens=%d", limit);
     for (int i = 0; i < limit && !g_cancel_requested.load(std::memory_order_relaxed); ++i) {
         const auto sampleStart = std::chrono::steady_clock::now();
         llama_token id = llama_sampler_sample(g_sampler, g_ctx, -1);
