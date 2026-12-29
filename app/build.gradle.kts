@@ -13,8 +13,10 @@ android {
         targetSdk = 35
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
-        versionCode = 3
-        versionName = "0.1.2"
+        val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        val commitId = System.getenv("GITHUB_SHA")?.take(7) ?: "local"
+        versionCode = 4 + buildNumber
+        versionName = "0.1.3-$commitId"
     }
     signingConfigs {
         getByName("debug") {
