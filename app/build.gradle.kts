@@ -7,6 +7,7 @@ android {
     namespace = "ai.nova.privateassistant"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "ai.nova.privateassistant"
         minSdk = 28
@@ -17,6 +18,7 @@ android {
         val commitId = System.getenv("GITHUB_SHA")?.take(7) ?: "local"
         versionCode = 4 + buildNumber
         versionName = "0.1.3-$commitId"
+        buildConfigField("String", "GIT_COMMIT", "\"$commitId\"")
     }
     signingConfigs {
         getByName("debug") {
