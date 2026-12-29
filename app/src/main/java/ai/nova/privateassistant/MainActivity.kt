@@ -66,7 +66,9 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
         if (uri != null) scope.launch {
             val log = File(context.filesDir, "nova-opencl.log")
             val report = engine.diagnostics() + "\n--- 日志文件 ---\n" +
-                withContext(Dispatchers.IO) { if (log.exists()) log.readText().takeLast(200_000) else "无" }
+                withContext(Dispatchers.IO) { if (log.exists()) log.readText().takeLast(200_000) else "无" } +
+                "\n--- 系统记录的退出原因 ---\n" +
+                withContext(Dispatchers.IO) { exitReasons(context) }
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
                     requireNotNull(context.contentResolver.openOutputStream(uri)) { "无法创建诊断文件" }
@@ -229,5 +231,30 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                 ) { Text(if (generating) "思考中" else "发送") }
             }
         }
+    }
+}
+
+/** Why Android says earlier processes of this app ended (Android 11+). */
+private fun exitReasons(context: android.content.Context): String {
+    if (android.os.Build.VERSION.SDK_INT < 30) return "系统版本过低"
+    return try {
+        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val out = StringBuilder()
+        var traces = 0
+        for (info in am.getHistoricalProcessExitReasons(context.packageName, 0, 8)) {
+            // reason: 2=signal 3=low memory 4=Java crash 5=native crash 6=ANR
+            out.append("time=${info.timestamp} reason=${info.reason} status=${info.status} ")
+                .append("rssKB=${info.rss} description=${info.description}\n")
+            if ((info.reason == 4 || info.reason == 5 || info.reason == 6) && traces < 2) {
+                val bytes = info.traceInputStream?.use { it.readBytes() } ?: continue
+                traces++
+                // The native tombstone is binary; keep its readable strings.
+                Regex("[\\x20-\\x7E]{4,}").findAll(String(bytes, Charsets.ISO_8859_1))
+                    .take(500).forEach { out.append("  ").append(it.value).append('\n') }
+            }
+        }
+        if (out.isEmpty()) "无记录" else out.toString()
+    } catch (e: Exception) {
+        "读取失败：$e"
     }
 }
