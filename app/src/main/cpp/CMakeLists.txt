@@ -390,18 +390,25 @@ set(_graph_old [=[
     ggml_vk_preallocate_buffers(ctx);
 ]=])
 set(_graph_new [=[
+    GGML_LOG_INFO("NOVA Vulkan: stage=shader_compile begin device=%s\\n", ctx->device->name);
     if (ctx->device->need_compiles) {
         try {
             ggml_vk_load_shaders(ctx->device);
         } catch (const std::exception& e) {
-            std::cerr << "ggml_vulkan: shader pipeline compilation failed: " << e.what() << std::endl;
+            GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s error=%s\\n", ctx->device->name, e.what());
             return GGML_STATUS_FAILED;
         } catch (...) {
-            std::cerr << "ggml_vulkan: shader pipeline compilation failed with unknown exception" << std::endl;
+            GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s unknown_exception\\n", ctx->device->name);
             return GGML_STATUS_FAILED;
         }
     }
+    GGML_LOG_INFO("NOVA Vulkan: stage=shader_compile complete\\n");
+    GGML_LOG_INFO("NOVA Vulkan: stage=buffer_preallocate begin\\n");
     ggml_vk_preallocate_buffers(ctx);
+    GGML_LOG_INFO("NOVA Vulkan: stage=buffer_preallocate complete\\n");
+    GGML_LOG_INFO("NOVA Vulkan: stage=descriptor_allocate begin requirements=%u\\n", ctx->pipeline_descriptor_set_requirements);
+    ggml_pipeline_allocate_descriptor_sets(ctx);
+    GGML_LOG_INFO("NOVA Vulkan: stage=descriptor_allocate complete\\n");
 ]=])
 string(FIND "${_graph_tail}" "${_graph_old}" _graph_block_pos)
 if(_graph_block_pos EQUAL -1)
@@ -410,6 +417,38 @@ endif()
 string(REPLACE "${_graph_old}" "${_graph_new}" _graph_tail "${_graph_tail}")
 string(SUBSTRING "${_source}" 0 ${_graph_pos} _graph_head)
 set(_source "${_graph_head}${_graph_tail}")
+set(_node_old [=[
+        bool enqueued = ggml_vk_build_graph(ctx, cgraph->nodes[i], i, cgraph->nodes[submit_node_idx], submit_node_idx, false, i == last_node, almost_ready, submit);
+]=])
+set(_node_new [=[
+        GGML_LOG_INFO("NOVA Vulkan: stage=node_build begin index=%d/%d name=%s op=%s submit=%d\\n",
+            i + 1, cgraph->n_nodes, cgraph->nodes[i]->name, ggml_op_name(cgraph->nodes[i]->op), submit ? 1 : 0);
+        bool enqueued = ggml_vk_build_graph(ctx, cgraph->nodes[i], i, cgraph->nodes[submit_node_idx], submit_node_idx, false, i == last_node, almost_ready, submit);
+        GGML_LOG_INFO("NOVA Vulkan: stage=node_build complete index=%d/%d name=%s enqueued=%d\\n",
+            i + 1, cgraph->n_nodes, cgraph->nodes[i]->name, enqueued ? 1 : 0);
+]=])
+string(FIND "${_source}" "${_node_old}" _node_pos)
+if(_node_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: Vulkan per-node diagnostic anchor not found")
+endif()
+string(REPLACE "${_node_old}" "${_node_new}" _source "${_source}")
+set(_submit_old [=[
+        ggml_vk_submit(compute_ctx, ctx->device->fence);
+        VK_CHECK(ctx->device->device.waitForFences({ ctx->device->fence }, true, UINT64_MAX), "GGML_VULKAN_PERF waitForFences");
+]=])
+set(_submit_new [=[
+        GGML_LOG_INFO("NOVA Vulkan: stage=queue_submit begin nodes=%d\\n", cgraph->n_nodes);
+        ggml_vk_submit(compute_ctx, ctx->device->fence);
+        GGML_LOG_INFO("NOVA Vulkan: stage=queue_submit complete\\n");
+        GGML_LOG_INFO("NOVA Vulkan: stage=fence_wait begin\\n");
+        VK_CHECK(ctx->device->device.waitForFences({ ctx->device->fence }, true, UINT64_MAX), "GGML_VULKAN_PERF waitForFences");
+        GGML_LOG_INFO("NOVA Vulkan: stage=fence_wait complete\\n");
+]=])
+string(FIND "${_source}" "${_submit_old}" _submit_pos)
+if(_submit_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: Vulkan submit diagnostic anchor not found")
+endif()
+string(REPLACE "${_submit_old}" "${_submit_new}" _source "${_source}")
 file(WRITE "${NOVA_VULKAN_SOURCE}" "${_source}")
 file(READ "${NOVA_VULKAN_SOURCE}" _verify)
 string(FIND "${_verify}" "c.get();" _get_verified)
