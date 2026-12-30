@@ -305,6 +305,121 @@ if(ANDROID AND GGML_VULKAN)
 endif()
 
 
+if(ANDROID AND GGML_VULKAN)
+  # future::wait() suppresses worker exceptions. The backend then clears
+  # need_compiles and can dispatch a null VkPipeline, matching the tombstone.
+  set(_nova_vk_pipeline_patch_script "${CMAKE_CURRENT_BINARY_DIR}/nova_patch_vk_pipeline.cmake")
+  file(WRITE "${_nova_vk_pipeline_patch_script}" [==[
+if(NOT DEFINED NOVA_VULKAN_SOURCE OR NOT EXISTS "${NOVA_VULKAN_SOURCE}")
+  message(FATAL_ERROR "NOVA: Vulkan source missing for pipeline failure propagation patch")
+endif()
+file(READ "${NOVA_VULKAN_SOURCE}" _source)
+set(_wait_block [=[
+    for (auto &c : compiles) {
+        c.wait();
+    }
+    device->need_compiles = false;
+]=])
+set(_get_block [=[
+    for (auto &c : compiles) {
+        c.get();
+    }
+    device->need_compiles = false;
+]=])
+string(FIND "${_source}" "${_wait_block}" _wait_pos)
+if(_wait_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: expected async shader future wait block not found")
+endif()
+string(REPLACE "${_wait_block}" "${_get_block}" _source "${_source}")
+set(_compile_log "    VK_LOG_DEBUG(\"ggml_vk_create_pipeline(\"")
+set(_compile_guard [=[
+    struct nova_compile_count_guard {
+        ~nova_compile_count_guard() {
+            {
+                std::lock_guard<std::mutex> guard(compile_count_mutex);
+                if (compile_count > 0) {
+                    compile_count--;
+                }
+            }
+            compile_count_cond.notify_all();
+        }
+    } compile_count_guard;
+    VK_LOG_DEBUG("ggml_vk_create_pipeline("
+]=])
+string(FIND "${_source}" "${_compile_log}" _guard_pos)
+if(_guard_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: async pipeline creation entry point not found")
+endif()
+string(REPLACE "${_compile_log}" "${_compile_guard}" _source "${_source}")
+set(_old_counter [=[
+    {
+        std::lock_guard<std::mutex> guard(compile_count_mutex);
+        assert(compile_count > 0);
+        compile_count--;
+    }
+    compile_count_cond.notify_all();
+]=])
+string(FIND "${_source}" "${_old_counter}" _counter_pos)
+if(_counter_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: original pipeline compile counter completion block not found")
+endif()
+string(REPLACE "${_old_counter}" "" _source "${_source}")
+set(_graph_signature "static ggml_status ggml_backend_vk_graph_compute(")
+string(FIND "${_source}" "${_graph_signature}" _graph_pos)
+if(_graph_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: Vulkan graph compute entry point not found")
+endif()
+string(SUBSTRING "${_source}" ${_graph_pos} -1 _graph_tail)
+set(_graph_old [=[
+    if (ctx->device->need_compiles) {
+        ggml_vk_load_shaders(ctx->device);
+    }
+    ggml_vk_preallocate_buffers(ctx);
+]=])
+set(_graph_new [=[
+    if (ctx->device->need_compiles) {
+        try {
+            ggml_vk_load_shaders(ctx->device);
+        } catch (const std::exception& e) {
+            std::cerr << "ggml_vulkan: shader pipeline compilation failed: " << e.what() << std::endl;
+            return GGML_STATUS_FAILED;
+        } catch (...) {
+            std::cerr << "ggml_vulkan: shader pipeline compilation failed with unknown exception" << std::endl;
+            return GGML_STATUS_FAILED;
+        }
+    }
+    ggml_vk_preallocate_buffers(ctx);
+]=])
+string(FIND "${_graph_tail}" "${_graph_old}" _graph_block_pos)
+if(_graph_block_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: Vulkan graph compile block not found")
+endif()
+string(REPLACE "${_graph_old}" "${_graph_new}" _graph_tail "${_graph_tail}")
+string(SUBSTRING "${_source}" 0 ${_graph_pos} _graph_head)
+set(_source "${_graph_head}${_graph_tail}")
+file(WRITE "${NOVA_VULKAN_SOURCE}" "${_source}")
+file(READ "${NOVA_VULKAN_SOURCE}" _verify)
+string(FIND "${_verify}" "c.get();" _get_verified)
+string(FIND "${_verify}" "struct nova_compile_count_guard" _guard_verified)
+string(FIND "${_verify}" "shader pipeline compilation failed" _failure_verified)
+string(FIND "${_verify}" "c.wait();" _wait_remaining)
+if(_get_verified EQUAL -1 OR _guard_verified EQUAL -1 OR _failure_verified EQUAL -1 OR NOT _wait_remaining EQUAL -1)
+  message(FATAL_ERROR "NOVA: Vulkan pipeline failure propagation patch verification failed")
+endif()
+message(STATUS "NOVA: Vulkan async pipeline failures are propagated")
+]==])
+  execute_process(
+    COMMAND ${CMAKE_COMMAND}
+      -DNOVA_VULKAN_SOURCE=${llama_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+      -P ${_nova_vk_pipeline_patch_script}
+    RESULT_VARIABLE NOVA_VK_PIPELINE_PATCH_RESULT
+  )
+  if(NOT NOVA_VK_PIPELINE_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "NOVA: Vulkan pipeline failure propagation patch failed")
+  endif()
+endif()
+
+
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
