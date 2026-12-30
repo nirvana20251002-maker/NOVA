@@ -42,8 +42,8 @@ set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(llama
   GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-  GIT_TAG c89c2d1ab94b11845240b7d3313c87691ea18d88
-  # Pin the upstream context-safety fixes; commit hashes cannot use GIT_SHALLOW.
+  GIT_TAG 85af127e973c70b5d875e9b06d072cb495f0620b
+  # Experimental branch: test the latest upstream llama.cpp snapshot without changing the production branch.
 )
 
 # Populate llama.cpp first, patch its shader generator, then add its CMake
