@@ -124,11 +124,14 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
-    // Keep the Adreno Vulkan path enabled while limiting the initial offload to
-    // eight layers. llama.cpp's backend logs are the authority for actual offload.
-    constexpr int requestedGpuLayers = 8;
+    // SAFETY RECOVERY: the device bugreport captured an uncaught
+    // std::out_of_range from libggml-vulkan during the first llama_decode().
+    // Disable GPU offload until the exact Vulkan map lookup is fixed and
+    // validated on the target Adreno device. This keeps inference on CPU and
+    // avoids entering the crashing Vulkan graph-compute path.
+    constexpr int requestedGpuLayers = 0;
     mp.n_gpu_layers = requestedGpuLayers;
-    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=VULKAN", requestedGpuLayers);
+    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=CPU_SAFE_MODE (Vulkan offload disabled after native crash)", requestedGpuLayers);
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
     if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: model loaded; requested_gpu_layers=%d", requestedGpuLayers);
