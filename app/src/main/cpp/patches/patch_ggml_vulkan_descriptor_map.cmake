@@ -81,6 +81,44 @@ string(REPLACE "${_old_cleanup}" "${_new_cleanup}" _source "${_source}")
 # Remove the original later clear; the replacement now clears inside the same lock.
 string(REGEX REPLACE "\n    ctx->device->pipeline_descriptor_set_requirements.clear();\n" "\n" _source "${_source}")
 
+
+# Serialize complete graph execution per VkDevice. Descriptor requirements,
+# pipeline cursors, and lazy shader compilation are device-wide in b5401.
+set(_old_device_mutex [=[
+struct vk_device_struct {
+    std::mutex mutex;
+]=])
+set(_new_device_mutex [=[
+struct vk_device_struct {
+    std::mutex mutex;
+    // Shared graph state needs a separate lock from Vulkan object operations.
+    std::mutex graph_mutex;
+]=])
+string(FIND "${_source}" "${_old_device_mutex}" _device_mutex_pos)
+if(_device_mutex_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: expected vk_device_struct mutex declaration not found")
+endif()
+string(REPLACE "${_old_device_mutex}" "${_new_device_mutex}" _source "${_source}")
+
+set(_old_graph_entry [=[
+static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cgraph * cgraph) {
+    VK_LOG_DEBUG("ggml_backend_vk_graph_compute(" << cgraph->n_nodes << " nodes)");
+    ggml_backend_vk_context * ctx = (ggml_backend_vk_context *)backend->context;
+]=])
+set(_new_graph_entry [=[
+static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cgraph * cgraph) {
+    VK_LOG_DEBUG("ggml_backend_vk_graph_compute(" << cgraph->n_nodes << " nodes)");
+    ggml_backend_vk_context * ctx = (ggml_backend_vk_context *)backend->context;
+    // Prevent another context sharing this VkDevice from consuming or clearing
+    // descriptor requirements while this graph is being recorded and submitted.
+    std::lock_guard<std::mutex> graph_guard(ctx->device->graph_mutex);
+]=])
+string(FIND "${_source}" "${_old_graph_entry}" _graph_entry_pos)
+if(_graph_entry_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: expected Vulkan graph compute entry not found")
+endif()
+string(REPLACE "${_old_graph_entry}" "${_new_graph_entry}" _source "${_source}")
+
 file(WRITE "${NOVA_VULKAN_SOURCE}" "${_source}")
 file(READ "${NOVA_VULKAN_SOURCE}" _verify)
 
@@ -91,4 +129,10 @@ if(_request_verified EQUAL -1 OR _cleanup_verified EQUAL -1 OR _clear_verified E
   message(FATAL_ERROR "NOVA: descriptor-map synchronization patch verification failed")
 endif()
 
-message(STATUS "NOVA: synchronized Vulkan descriptor-map request, allocation and cleanup")
+
+string(FIND "${_verify}" "std::mutex graph_mutex;" _graph_mutex_verified)
+string(FIND "${_verify}" "std::lock_guard<std::mutex> graph_guard(ctx->device->graph_mutex);" _graph_guard_verified)
+if(_graph_mutex_verified EQUAL -1 OR _graph_guard_verified EQUAL -1)
+  message(FATAL_ERROR "NOVA: device graph serialization patch verification failed")
+endif()
+message(STATUS "NOVA: synchronized descriptor maps and serialized per-device Vulkan graph lifetimes")
