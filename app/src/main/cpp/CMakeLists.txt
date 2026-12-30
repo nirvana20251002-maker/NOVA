@@ -364,6 +364,29 @@ if(_guard_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: async pipeline creation entry point not found")
 endif()
 string(REPLACE "${_compile_log}" "${_compile_guard}" _source "${_source}")
+set(_pipeline_error_old [=[
+    } catch (const vk::SystemError& e) {
+        std::cerr << "ggml_vulkan: Compute pipeline creation failed for " << pipeline->name << std::endl;
+        std::cerr << "ggml_vulkan: " << e.what() << std::endl;
+        throw e;
+    }
+]=])
+set(_pipeline_error_new [=[
+    } catch (const vk::SystemError& e) {
+        GGML_LOG_ERROR("NOVA Vulkan: stage=pipeline_create FAILED pipeline=%s error=%s\\n",
+            pipeline->name.c_str(), e.what());
+        throw;
+    } catch (const std::exception& e) {
+        GGML_LOG_ERROR("NOVA Vulkan: stage=pipeline_create FAILED pipeline=%s exception=%s\\n",
+            pipeline->name.c_str(), e.what());
+        throw;
+    }
+]=])
+string(FIND "${_source}" "${_pipeline_error_old}" _pipeline_error_pos)
+if(_pipeline_error_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: pipeline exception logging anchor not found")
+endif()
+string(REPLACE "${_pipeline_error_old}" "${_pipeline_error_new}" _source "${_source}")
 set(_old_counter [=[
     {
         std::lock_guard<std::mutex> guard(compile_count_mutex);
