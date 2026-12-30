@@ -503,7 +503,7 @@ static void ggml_vk_load_shaders(vk_device& device) {
 set(_qcom_guard_new [=[
 static void ggml_vk_load_shaders(vk_device& device) {
     VK_LOG_DEBUG("ggml_vk_load_shaders(" << device->name << ")");
-    const bool nova_qcom_q4_k_wg16 = device->driver_id == vk::DriverId::eQualcommProprietary;
+    const bool nova_qcom_q4_k_wg16 = device->driver_id == vk::DriverId::eQualcommProprietary && !use_subgroups16;
 ]=])
 string(FIND "${_source}" "${_qcom_guard_old}" _qcom_guard_pos)
 if(_qcom_guard_pos EQUAL -1)
