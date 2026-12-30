@@ -209,15 +209,15 @@ endif()
 # Backport upstream llama.cpp PR #24450: propagate shader compiler process failures.
 # The pinned llama.cpp revision silently accepted failed glslc subprocesses, which
 # could emit an incomplete shader table and defer the failure until GPU inference.
-string(FIND "\${_source}" "#include <atomic>" _atomic_include)
+string(FIND "${_source}" "#include <atomic>" _atomic_include)
 if(_atomic_include EQUAL -1)
-  string(REPLACE "#include <condition_variable>" "#include <condition_variable>\n#include <atomic>" _source "\${_source}")
+  string(REPLACE "#include <condition_variable>" "#include <condition_variable>\n#include <atomic>" _source "${_source}")
 endif()
-string(FIND "\${_source}" "static std::atomic<bool> compile_failed{false};" _compile_flag)
+string(FIND "${_source}" "static std::atomic<bool> compile_failed{false};" _compile_flag)
 if(_compile_flag EQUAL -1)
-  string(REPLACE "std::vector<std::pair<std::string, std::string>> shader_fnames;" "std::vector<std::pair<std::string, std::string>> shader_fnames;\nstatic std::atomic<bool> compile_failed{false};" _source "\${_source}")
+  string(REPLACE "std::vector<std::pair<std::string, std::string>> shader_fnames;" "std::vector<std::pair<std::string, std::string>> shader_fnames;\nstatic std::atomic<bool> compile_failed{false};" _source "${_source}")
 endif()
-string(REPLACE "void execute_command(const std::string& command, std::string& stdout_str, std::string& stderr_str)" "int execute_command(const std::string& command, std::string& stdout_str, std::string& stderr_str)" _source "\${_source}")
+string(REPLACE "void execute_command(const std::string& command, std::string& stdout_str, std::string& stderr_str)" "int execute_command(const std::string& command, std::string& stdout_str, std::string& stderr_str)" _source "${_source}")
 set(_wait_windows [=[
     WaitForSingleObject(pi.hProcess, INFINITE);
     CloseHandle(pi.hProcess);
@@ -233,11 +233,11 @@ set(_wait_windows_fixed [=[
     CloseHandle(pi.hThread);
     return static_cast<int>(exit_code);
 ]=])
-string(FIND "\${_source}" "\${_wait_windows}" _wait_windows_pos)
+string(FIND "${_source}" "${_wait_windows}" _wait_windows_pos)
 if(_wait_windows_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: expected Windows shader subprocess wait block not found")
 endif()
-string(REPLACE "\${_wait_windows}" "\${_wait_windows_fixed}" _source "\${_source}")
+string(REPLACE "${_wait_windows}" "${_wait_windows_fixed}" _source "${_source}")
 set(_wait_posix [=[
         waitpid(pid, nullptr, 0);
 ]=])
@@ -248,20 +248,20 @@ set(_wait_posix_fixed [=[
         }
         return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 ]=])
-string(FIND "\${_source}" "\${_wait_posix}" _wait_posix_pos)
+string(FIND "${_source}" "${_wait_posix}" _wait_posix_pos)
 if(_wait_posix_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: expected POSIX shader subprocess wait block not found")
 endif()
-string(REPLACE "\${_wait_posix}" "\${_wait_posix_fixed}" _source "\${_source}")
-string(REPLACE "        execute_command(command, stdout_str, stderr_str);\n        if (!stderr_str.empty())" "        int exit_code = execute_command(command, stdout_str, stderr_str);\n        if (exit_code != 0 || !stderr_str.empty())" _source "\${_source}")
-string(REPLACE 'std::cerr << "cannot compile " << name << "\\n\\n"' 'std::cerr << "cannot compile " << name << " (exit code " << exit_code << ")\\n\\n"' _source "\${_source}")
-string(REPLACE "            std::cerr << command << \"\\n\\n\" << stderr_str << std::endl;\n            return;" "            std::cerr << command << \"\\n\\n\" << stderr_str << std::endl;\n            compile_failed = true;\n            return;" _source "\${_source}")
-string(REPLACE '        std::cerr << "Error executing command for " << name << ": " << e.what() << std::endl;\n    }' '        std::cerr << "Error executing command for " << name << ": " << e.what() << std::endl;\n        compile_failed = true;\n    }' _source "\${_source}")
-string(REPLACE "    process_shaders();\n\n    write_output_files();" "    process_shaders();\n\n    if (compile_failed) {\n        std::cerr << \"vulkan-shaders-gen: one or more shaders failed to compile\" << std::endl;\n        return EXIT_FAILURE;\n    }\n\n    write_output_files();" _source "\${_source}")
+string(REPLACE "${_wait_posix}" "${_wait_posix_fixed}" _source "${_source}")
+string(REPLACE "        execute_command(command, stdout_str, stderr_str);\n        if (!stderr_str.empty())" "        int exit_code = execute_command(command, stdout_str, stderr_str);\n        if (exit_code != 0 || !stderr_str.empty())" _source "${_source}")
+string(REPLACE 'std::cerr << "cannot compile " << name << "\\n\\n"' 'std::cerr << "cannot compile " << name << " (exit code " << exit_code << ")\\n\\n"' _source "${_source}")
+string(REPLACE "            std::cerr << command << \"\\n\\n\" << stderr_str << std::endl;\n            return;" "            std::cerr << command << \"\\n\\n\" << stderr_str << std::endl;\n            compile_failed = true;\n            return;" _source "${_source}")
+string(REPLACE '        std::cerr << "Error executing command for " << name << ": " << e.what() << std::endl;\n    }' '        std::cerr << "Error executing command for " << name << ": " << e.what() << std::endl;\n        compile_failed = true;\n    }' _source "${_source}")
+string(REPLACE "    process_shaders();\n\n    write_output_files();" "    process_shaders();\n\n    if (compile_failed) {\n        std::cerr << \"vulkan-shaders-gen: one or more shaders failed to compile\" << std::endl;\n        return EXIT_FAILURE;\n    }\n\n    write_output_files();" _source "${_source}")
 foreach(_verify "int execute_command(" "return WIFEXITED(status) ? WEXITSTATUS(status) : -1;" "exit_code != 0 || !stderr_str.empty()" "compile_failed = true;" "if (compile_failed)")
-  string(FIND "\${_source}" "\${_verify}" _verify_pos)
+  string(FIND "${_source}" "${_verify}" _verify_pos)
   if(_verify_pos EQUAL -1)
-    message(FATAL_ERROR "NOVA: upstream shader compile failure propagation backport incomplete: \${_verify}")
+    message(FATAL_ERROR "NOVA: upstream shader compile failure propagation backport incomplete: ${_verify}")
   endif()
 endforeach()
 message(STATUS "NOVA: upstream #24450 shader compiler exit-status propagation verified")
