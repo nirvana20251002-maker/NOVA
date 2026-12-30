@@ -421,7 +421,7 @@ set(_graph_new [=[
             GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s error=%s\\n", ctx->device->name.c_str(), e.what());
             return GGML_STATUS_FAILED;
         } catch (...) {
-            GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s unknown_exception\\n", ctx->device->name);
+            GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s unknown_exception\\n", ctx->device->name.c_str());
             return GGML_STATUS_FAILED;
         }
     }
