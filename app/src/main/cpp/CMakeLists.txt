@@ -50,7 +50,6 @@ FetchContent_Declare(llama
 # source patches into this branch. Build the selected upstream revision as-is.
 FetchContent_MakeAvailable(llama)
 
-add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
 # CI checks out a pinned Khronos Vulkan-Headers release beside the app module.
