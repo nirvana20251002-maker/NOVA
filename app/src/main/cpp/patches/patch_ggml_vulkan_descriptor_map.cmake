@@ -23,10 +23,12 @@ static void ggml_pipeline_request_descriptor_sets(vk_device& device, vk_pipeline
         // Serialize descriptor requirement updates with allocation and graph cleanup.
         std::lock_guard<std::mutex> guard(device->mutex);
         device->pipeline_descriptor_set_requirements[pipeline->name] += n;
-    }
-    if (!pipeline->compiled) {
-        pipeline->needed = true;
-        device->need_compiles = true;
+        // These flags are consumed by lazy shader compilation and belong to
+        // the same device-wide critical section as the requirement map.
+        if (!pipeline->compiled) {
+            pipeline->needed = true;
+            device->need_compiles = true;
+        }
     }
 }
 ]=])
