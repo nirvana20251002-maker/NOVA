@@ -413,12 +413,12 @@ set(_graph_old [=[
     ggml_vk_preallocate_buffers(ctx);
 ]=])
 set(_graph_new [=[
-    GGML_LOG_INFO("NOVA Vulkan: stage=shader_compile begin device=%s\\n", ctx->device->name);
+    GGML_LOG_INFO("NOVA Vulkan: stage=shader_compile begin device=%s\\n", ctx->device->name.c_str());
     if (ctx->device->need_compiles) {
         try {
             ggml_vk_load_shaders(ctx->device);
         } catch (const std::exception& e) {
-            GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s error=%s\\n", ctx->device->name, e.what());
+            GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s error=%s\\n", ctx->device->name.c_str(), e.what());
             return GGML_STATUS_FAILED;
         } catch (...) {
             GGML_LOG_ERROR("NOVA Vulkan: stage=shader_compile FAILED device=%s unknown_exception\\n", ctx->device->name);
