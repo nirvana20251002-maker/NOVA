@@ -433,6 +433,46 @@ message(STATUS "NOVA: Vulkan async pipeline failures are propagated")
 endif()
 
 
+
+# NOVA diagnostic instrumentation: identify the exact backend split that returns
+# GGML_STATUS_FAILED instead of guessing from the final llama_decode status.
+if(ANDROID AND GGML_VULKAN)
+  set(_nova_sched_source "\${llama_SOURCE_DIR}/ggml/src/ggml-backend.cpp")
+  file(READ "\${_nova_sched_source}" _nova_sched_text)
+  set(_nova_sched_old [=[
+            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+            if (ec != GGML_STATUS_SUCCESS) {
+                return ec;
+            }
+]=])
+  set(_nova_sched_new [=[
+            const char * nova_first_node = split->graph.n_nodes > 0 ? split->graph.nodes[0]->name : "<empty>";
+            const char * nova_last_node = split->graph.n_nodes > 0 ? split->graph.nodes[split->graph.n_nodes - 1]->name : "<empty>";
+            GGML_LOG_INFO("NOVA sched: split %d/%d backend=%s nodes=%d first=%s last=%s begin\\n",
+                i + 1, sched->n_splits, ggml_backend_name(split_backend), split->graph.n_nodes, nova_first_node, nova_last_node);
+            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+            GGML_LOG_INFO("NOVA sched: split %d/%d backend=%s returned status=%d\\n",
+                i + 1, sched->n_splits, ggml_backend_name(split_backend), (int) ec);
+            if (ec != GGML_STATUS_SUCCESS) {
+                GGML_LOG_ERROR("NOVA sched: first failing split=%d backend=%s status=%d\\n",
+                    i + 1, ggml_backend_name(split_backend), (int) ec);
+                return ec;
+            }
+]=])
+  string(FIND "\${_nova_sched_text}" "\${_nova_sched_old}" _nova_sched_pos)
+  if(_nova_sched_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: scheduler compute instrumentation anchor not found")
+  endif()
+  string(REPLACE "\${_nova_sched_old}" "\${_nova_sched_new}" _nova_sched_text "\${_nova_sched_text}")
+  file(WRITE "\${_nova_sched_source}" "\${_nova_sched_text}")
+  file(READ "\${_nova_sched_source}" _nova_sched_verify)
+  string(FIND "\${_nova_sched_verify}" "NOVA sched: first failing split" _nova_sched_verify_pos)
+  if(_nova_sched_verify_pos EQUAL -1)
+    message(FATAL_ERROR "NOVA: scheduler instrumentation verification failed")
+  endif()
+  message(STATUS "NOVA: instrumented GGML scheduler to report the failing backend split")
+endif()
+
 add_subdirectory(${llama_SOURCE_DIR} ${llama_BINARY_DIR})
 
 # ggml Vulkan needs Vulkan-Hpp, which is not included in the Android NDK sysroot.
