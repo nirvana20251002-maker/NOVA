@@ -124,8 +124,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
-    // Device-stability recovery: explicitly keep all model layers on CPU.
-    // Vulkan remains disabled until Adreno stability is validated independently.
+    // GPU validation build: request a conservative number of layers on Vulkan.
+    // This is a GPU-enabled build; runtime stability still requires device testing.
     constexpr int requestedGpuLayers = 8;
     mp.n_gpu_layers = requestedGpuLayers;
     NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=VULKAN_ADRENO_STAGED", requestedGpuLayers);
