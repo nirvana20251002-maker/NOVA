@@ -247,6 +247,19 @@ if(ANDROID AND GGML_VULKAN)
   include_directories(BEFORE "${NOVA_VULKAN_HEADERS_DIR}")
 endif()
 
+
+if(ANDROID AND GGML_VULKAN)
+  # Never reuse generated Vulkan shader tables across source/backend revisions.
+  # A stale/truncated header can omit symbols still referenced by ggml-vulkan.cpp.
+  set(_nova_vk_generated_dir "${llama_BINARY_DIR}/ggml/src/ggml-vulkan")
+  file(REMOVE
+    "${_nova_vk_generated_dir}/ggml-vulkan-shaders.hpp"
+    "${_nova_vk_generated_dir}/ggml-vulkan-shaders.cpp"
+  )
+  message(STATUS "NOVA: forcing a clean Vulkan shader-table regeneration")
+endif()
+
+
 if(ANDROID AND GGML_VULKAN)
   # The pinned upstream commit includes llama.cpp PRs #14109, #14116 and #14127.
   # Verify that the context-local descriptor/command pools and queue mutex are present.
