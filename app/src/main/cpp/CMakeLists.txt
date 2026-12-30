@@ -364,6 +364,26 @@ if(_guard_pos EQUAL -1)
   message(FATAL_ERROR "NOVA: async pipeline creation entry point not found")
 endif()
 string(REPLACE "${_compile_log}" "${_compile_guard}" _source "${_source}")
+set(_pipeline_begin_old [=[
+    vk::ShaderModuleCreateInfo shader_module_create_info({}, spv_size, reinterpret_cast<const uint32_t *>(spv_data));
+]=])
+set(_pipeline_begin_new [=[
+    GGML_LOG_INFO("NOVA Vulkan: pipeline_create begin name=%s spv_bytes=%zu spec_count=%zu wg_denoms=%u,%u,%u require_full_subgroups=%d required_subgroup_size=%u disable_robustness=%d\\n",
+        pipeline->name.c_str(), spv_size, specialization_constants.size(),
+        wg_denoms[0], wg_denoms[1], wg_denoms[2],
+        require_full_subgroups ? 1 : 0, required_subgroup_size,
+        disable_robustness ? 1 : 0);
+    for (size_t nova_spec_i = 0; nova_spec_i < specialization_constants.size(); ++nova_spec_i) {
+        GGML_LOG_INFO("NOVA Vulkan: pipeline_specialization name=%s id=%zu value=%u\\n",
+            pipeline->name.c_str(), nova_spec_i, specialization_constants[nova_spec_i]);
+    }
+    vk::ShaderModuleCreateInfo shader_module_create_info({}, spv_size, reinterpret_cast<const uint32_t *>(spv_data));
+]=])
+string(FIND "${_source}" "${_pipeline_begin_old}" _pipeline_begin_pos)
+if(_pipeline_begin_pos EQUAL -1)
+  message(FATAL_ERROR "NOVA: pipeline creation diagnostic anchor not found")
+endif()
+string(REPLACE "${_pipeline_begin_old}" "${_pipeline_begin_new}" _source "${_source}")
 set(_pipeline_error_old [=[
     } catch (const vk::SystemError& e) {
         std::cerr << "ggml_vulkan: Compute pipeline creation failed for " << pipeline->name << std::endl;
