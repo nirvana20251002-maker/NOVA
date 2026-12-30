@@ -28,6 +28,16 @@ static void nova_log(int priority, const char * format, ...) {
 #define NOVA_LOGI(...) nova_log(ANDROID_LOG_INFO, __VA_ARGS__)
 #define NOVA_LOGE(...) nova_log(ANDROID_LOG_ERROR, __VA_ARGS__)
 
+// Capture llama.cpp / GGML backend diagnostics, including the detailed reason
+// behind GGML_STATUS_FAILED returned by llama_decode().
+static void nova_ggml_log(enum ggml_log_level level, const char * text, void *) {
+    if (!text || !*text) return;
+    const int priority = level >= GGML_LOG_LEVEL_ERROR ? ANDROID_LOG_ERROR :
+        level == GGML_LOG_LEVEL_WARN ? ANDROID_LOG_WARN :
+        level == GGML_LOG_LEVEL_DEBUG ? ANDROID_LOG_DEBUG : ANDROID_LOG_INFO;
+    nova_log(priority, "GGML: %s", text);
+}
+
 static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
 static llama_sampler * g_sampler = nullptr;
@@ -120,7 +130,13 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 
-    std::call_once(g_backend_once, [] { llama_backend_init(); });
+    std::call_once(g_backend_once, [] {
+        llama_backend_init();
+        // llama_log_set uses GGML's callback type and forwards backend logs
+        // from worker threads; nova_log serializes writes into the diagnostic buffer.
+        llama_log_set(nova_ggml_log, nullptr);
+        NOVA_LOGI("nativeLoad: llama.cpp/GGML diagnostic callback installed");
+    });
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
@@ -245,7 +261,8 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
                 if (callbackClass) env->DeleteLocalRef(callbackClass);
                 return env->NewStringUTF("!NOVA_CANCELLED!");
             }
-            NOVA_LOGE("nativeGenerate: prompt decode failed at offset=%d count=%d status=%d", offset, count, decodeStatus);
+            NOVA_LOGE("nativeGenerate: prompt decode failed at offset=%d count=%d status=%d; GGML_STATUS_FAILED=-3, GGML_STATUS_ALLOC_FAILED=-2", offset, count, decodeStatus);
+            NOVA_LOGE("nativeGenerate: inspect preceding GGML/Vulkan lines for the first backend error before this status");
             if (callbackClass) env->DeleteLocalRef(callbackClass);
             return env->NewStringUTF("!NOVA_ERROR!输入解码失败，请缩短对话后重试");
         }
