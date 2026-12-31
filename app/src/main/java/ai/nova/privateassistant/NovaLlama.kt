@@ -15,4 +15,5 @@ class NovaLlama {
     external fun nativeCancel()
     external fun nativeUnload()
     external fun nativeGetDiagnostics(): String
+    external fun nativeProbeOpenCL(): String
 }
