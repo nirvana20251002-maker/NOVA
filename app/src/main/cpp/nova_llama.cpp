@@ -223,7 +223,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     if (env->ExceptionCheck()) { env->ExceptionClear(); onToken = nullptr; }
 
     llama_sampler_reset(g_sampler);
-    llama_kv_self_clear(g_ctx);
+    llama_memory_clear(llama_get_memory(g_ctx), true);
     constexpr int PROMPT_CHUNK_TOKENS = 128;
     NOVA_LOGI("nativeGenerate: prompt decode begin chunks=%d chunk_size=%d", (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS, PROMPT_CHUNK_TOKENS);
     const auto promptStart = std::chrono::steady_clock::now();
