@@ -22,7 +22,7 @@ set(NOVA_LLAMA_LIBS
 )
 foreach(lib IN LISTS NOVA_LLAMA_LIBS)
   add_library(nova-upstream-${lib} SHARED IMPORTED)
-  set_target_properties(nova-${lib} PROPERTIES
+  set_target_properties(nova-upstream-${lib} PROPERTIES
     IMPORTED_LOCATION "${NOVA_LLAMA_LIBDIR}/lib${lib}.so"
   )
 endforeach()
