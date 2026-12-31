@@ -78,6 +78,10 @@ class LlamaCppEngine : InferenceEngine {
         withContext(Dispatchers.IO) { bridge?.nativeCancel() }
     }
 
+    suspend fun probeOpenCL(): String = withContext(Dispatchers.IO) {
+        NovaLlama().nativeProbeOpenCL()
+    }
+
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
         val nativeLog = runCatching { bridge?.nativeGetDiagnostics() }.getOrNull()
             ?: "原生推理日志暂不可用；请确认模型已加载并至少尝试发送一次消息。\n"
