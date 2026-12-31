@@ -1,0 +1,63 @@
+name: Upstream llama.cpp Snapdragon OpenCL (exact b13815)
+on:
+  push:
+    branches:
+      - experiment/upstream-llama-cpp-b13815-exact
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout NOVA and exact upstream submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Verify upstream source is exactly b13815
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f upstream/llama.cpp/CMakeLists.txt
+          ACTUAL="$(git -C upstream/llama.cpp rev-parse HEAD)"
+          EXPECTED="68ce80193ffd7c679953756ccc2c1d6486b7ad9d"
+          echo "Upstream HEAD: $ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
+          git -C upstream/llama.cpp describe --tags --exact-match
+
+      - name: Build using the upstream Snapdragon build script (unchanged)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 upstream/llama.cpp/scripts/snapdragon/build.py \
+            --target android \
+            --opencl-only \
+            --jobs 4
+
+      - name: Verify upstream Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="upstream/llama.cpp/pkg-android/llama.cpp"
+          test -x "$PKG/bin/llama-cli"
+          test -x "$PKG/bin/llama-bench"
+          test -s "$PKG/lib/libggml-opencl.so"
+          test -s "$PKG/lib/libggml-cpu.so"
+          test -s "$PKG/lib/libggml.so"
+          echo "Verified upstream binaries:"
+          ls -lh "$PKG/bin/llama-cli" "$PKG/bin/llama-bench"
+          echo "Verified upstream OpenCL libraries:"
+          find "$PKG/lib" -maxdepth 1 -type f -name '*.so' -printf '%f %s bytes\n' | sort
+          tar -czf upstream-llama-b13815-android-arm64-opencl.tar.gz -C "$PKG" .
+
+      - name: Upload unmodified upstream Android package
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-llama-b13815-android-arm64-opencl
+          path: upstream-llama-b13815-android-arm64-opencl.tar.gz
+          if-no-files-found: error
+          retention-days: 30
