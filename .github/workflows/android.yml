@@ -38,11 +38,50 @@ jobs:
           echo "124d41eee505e2960c03aeb2fe0dbdceb69a3a4b69823548afdeff569749b6f9  /tmp/llama-b13815.tar.gz" | sha256sum -c -
           mkdir -p /tmp/llama-b13815
           tar -xzf /tmp/llama-b13815.tar.gz -C /tmp/llama-b13815
+          echo "Archive library entries:"
+          tar -tzf /tmp/llama-b13815.tar.gz | grep -E '(^|/)lib(llama|ggml|ggml-opencl|ggml-cpu|ggml-rpc|ggml-hexagon|ggml-base|adreno-opencl-kernels)\\.so
+      - name: Build debug APK
+        run: gradle assembleDebug
+      - name: Verify ARM64 APK contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -l "$APK" | tee apk-contents.txt
+          grep -q 'lib/arm64-v8a/' apk-contents.txt
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT/build-tools" ]; then
+            echo "Android SDK build-tools directory was not found (ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT)"
+            exit 1
+          fi
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "apksigner was not found under $SDK_ROOT/build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK"
+          sha256sum "$APK" | tee apk-sha256.txt
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-debug-apk-arm64
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            apk-sha256.txt
+          if-no-files-found: error
+          retention-days: 30
+ || true
           DEST="app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$DEST"
           for lib in llama ggml ggml-opencl ggml-cpu ggml-rpc ggml-hexagon ggml-base adreno-opencl-kernels; do
-            test -s "/tmp/llama-b13815/lib/lib${lib}.so"
-            cp "/tmp/llama-b13815/lib/lib${lib}.so" "$DEST/"
+            SOURCE="$(find /tmp/llama-b13815 -type f -name "lib${lib}.so" -print -quit)"
+            if [ -z "$SOURCE" ] || [ ! -s "$SOURCE" ]; then
+              echo "::error::Missing upstream library lib${lib}.so"
+              find /tmp/llama-b13815 -maxdepth 4 -type f | sort
+              exit 1
+            fi
+            cp "$SOURCE" "$DEST/"
           done
           echo "Packaged upstream b13815 ARM64 libraries:"
           ls -lh "$DEST"
