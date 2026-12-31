@@ -21,7 +21,7 @@ set(NOVA_LLAMA_LIBS
   llama ggml ggml-opencl ggml-cpu ggml-rpc ggml-hexagon ggml-base
 )
 foreach(lib IN LISTS NOVA_LLAMA_LIBS)
-  add_library(nova-${lib} SHARED IMPORTED)
+  add_library(nova-upstream-${lib} SHARED IMPORTED)
   set_target_properties(nova-${lib} PROPERTIES
     IMPORTED_LOCATION "${NOVA_LLAMA_LIBDIR}/lib${lib}.so"
   )
@@ -34,7 +34,7 @@ target_include_directories(nova-llama PRIVATE
   ${llama_headers_SOURCE_DIR}/ggml/include
 )
 target_link_libraries(nova-llama PRIVATE
-  nova-llama nova-ggml nova-ggml-opencl nova-ggml-cpu
-  nova-ggml-rpc nova-ggml-hexagon nova-ggml-base
+  nova-upstream-llama nova-upstream-ggml nova-upstream-ggml-opencl nova-upstream-ggml-cpu
+  nova-upstream-ggml-rpc nova-upstream-ggml-hexagon nova-upstream-ggml-base
   android log dl
 )
