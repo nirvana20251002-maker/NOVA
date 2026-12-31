@@ -104,7 +104,7 @@ jobs:
                 mkdir -p "native-symbols/$(dirname "$relative")"
                 cp "$file" "native-symbols/$relative"
               done
-          LLVM_READelf="$(find "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt" -type f -name llvm-readelf | head -n 1)"
+          LLVM_READelf="$(find "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt" -name llvm-readelf -print -quit)"
           test -n "$LLVM_READelf"
           : > native-symbols/build-ids.txt
           while IFS= read -r -d '' file; do
