@@ -417,10 +417,93 @@ Java_ai_nova_privateassistant_NovaLlama_nativeProbeOpenCL(JNIEnv *env, jobject) 
     nova_cl_int queueStatus = -999;
     nova_cl_command_queue queue = createQueue(context, chosen, 0, &queueStatus);
     NOVA_LOGI("OPENCL_PROBE: clCreateCommandQueue status=%d queue=%p", queueStatus, queue);
-    if (queue) releaseQueue(queue);
+    if (!queue || queueStatus != 0) {
+        releaseContext(context);
+        dlclose(lib);
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: command queue creation");
+    }
+
+    // Go beyond platform enumeration: compile and execute one tiny kernel.
+    // This isolates the Adreno OpenCL compiler/queue path before llama.cpp loads a model.
+    using nova_cl_program = struct _cl_program *;
+    using nova_cl_kernel = struct _cl_kernel *;
+    using nova_cl_mem = struct _cl_mem *;
+    using nova_cl_mem_flags = uint64_t;
+    auto createProgram = reinterpret_cast<nova_cl_program (*)(nova_cl_context, nova_cl_uint, const char **, const size_t *, nova_cl_int *)>(dlsym(lib, "clCreateProgramWithSource"));
+    auto buildProgram = reinterpret_cast<nova_cl_int (*)(nova_cl_program, nova_cl_uint, const nova_cl_device_id *, const char *, void (*)(nova_cl_program, void *), void *)>(dlsym(lib, "clBuildProgram"));
+    auto getBuildInfo = reinterpret_cast<nova_cl_int (*)(nova_cl_program, nova_cl_device_id, nova_cl_uint, size_t, void *, size_t *)>(dlsym(lib, "clGetProgramBuildInfo"));
+    auto createKernel = reinterpret_cast<nova_cl_kernel (*)(nova_cl_program, const char *, nova_cl_int *)>(dlsym(lib, "clCreateKernel"));
+    auto createBuffer = reinterpret_cast<nova_cl_mem (*)(nova_cl_context, nova_cl_mem_flags, size_t, void *, nova_cl_int *)>(dlsym(lib, "clCreateBuffer"));
+    auto setKernelArg = reinterpret_cast<nova_cl_int (*)(nova_cl_kernel, nova_cl_uint, size_t, const void *)>(dlsym(lib, "clSetKernelArg"));
+    auto enqueueKernel = reinterpret_cast<nova_cl_int (*)(nova_cl_command_queue, nova_cl_kernel, nova_cl_uint, const size_t *, const size_t *, const size_t *, nova_cl_uint, const void *, void *)>(dlsym(lib, "clEnqueueNDRangeKernel"));
+    auto enqueueRead = reinterpret_cast<nova_cl_int (*)(nova_cl_command_queue, nova_cl_mem, nova_cl_uint, size_t, size_t, void *, nova_cl_uint, const void *, void *)>(dlsym(lib, "clEnqueueReadBuffer"));
+    auto finishQueue = reinterpret_cast<nova_cl_int (*)(nova_cl_command_queue)>(dlsym(lib, "clFinish"));
+    auto releaseMem = reinterpret_cast<nova_cl_int (*)(nova_cl_mem)>(dlsym(lib, "clReleaseMemObject"));
+    auto releaseKernel = reinterpret_cast<nova_cl_int (*)(nova_cl_kernel)>(dlsym(lib, "clReleaseKernel"));
+    auto releaseProgram = reinterpret_cast<nova_cl_int (*)(nova_cl_program)>(dlsym(lib, "clReleaseProgram"));
+    if (!createProgram || !buildProgram || !getBuildInfo || !createKernel || !createBuffer ||
+        !setKernelArg || !enqueueKernel || !enqueueRead || !finishQueue ||
+        !releaseMem || !releaseKernel || !releaseProgram) {
+        releaseQueue(queue);
+        releaseContext(context);
+        dlclose(lib);
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: compiler/execution API symbol missing");
+    }
+
+    const char *kernelSource = "__kernel void nova_probe(__global uint *out) { out[0] = 0x4e4f5641u; }";
+    nova_cl_int programStatus = -999;
+    nova_cl_program program = createProgram(context, 1, &kernelSource, nullptr, &programStatus);
+    NOVA_LOGI("OPENCL_PROBE: clCreateProgramWithSource status=%d program=%p", programStatus, program);
+    if (!program || programStatus != 0) {
+        releaseQueue(queue); releaseContext(context); dlclose(lib);
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: program creation");
+    }
+    const nova_cl_int buildStatus = buildProgram(program, 1, &chosen, nullptr, nullptr, nullptr);
+    NOVA_LOGI("OPENCL_PROBE: clBuildProgram status=%d", buildStatus);
+    if (buildStatus != 0) {
+        size_t logSize = 0;
+        getBuildInfo(program, chosen, 0x1183 /* CL_PROGRAM_BUILD_LOG */, 0, nullptr, &logSize);
+        std::vector<char> buildLog(logSize + 1, 0);
+        if (logSize) getBuildInfo(program, chosen, 0x1183, logSize, buildLog.data(), nullptr);
+        NOVA_LOGE("OPENCL_PROBE: compiler build log: %s", buildLog.data());
+        releaseProgram(program); releaseQueue(queue); releaseContext(context); dlclose(lib);
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: kernel compilation");
+    }
+
+    nova_cl_int kernelStatus = -999;
+    nova_cl_kernel kernel = createKernel(program, "nova_probe", &kernelStatus);
+    nova_cl_int bufferStatus = -999;
+    nova_cl_mem outputBuffer = createBuffer(context, 2 /* CL_MEM_WRITE_ONLY */, sizeof(uint32_t), nullptr, &bufferStatus);
+    NOVA_LOGI("OPENCL_PROBE: create kernel status=%d buffer status=%d", kernelStatus, bufferStatus);
+    if (!kernel || kernelStatus != 0 || !outputBuffer || bufferStatus != 0) {
+        if (outputBuffer) releaseMem(outputBuffer);
+        if (kernel) releaseKernel(kernel);
+        releaseProgram(program); releaseQueue(queue); releaseContext(context); dlclose(lib);
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: kernel/buffer creation");
+    }
+
+    nova_cl_int argStatus = setKernelArg(kernel, 0, sizeof(outputBuffer), &outputBuffer);
+    const size_t globalSize = 1;
+    nova_cl_int enqueueStatus = argStatus == 0
+        ? enqueueKernel(queue, kernel, 1, nullptr, &globalSize, nullptr, 0, nullptr, nullptr)
+        : argStatus;
+    nova_cl_int finishStatus = enqueueStatus == 0 ? finishQueue(queue) : enqueueStatus;
+    uint32_t probeValue = 0;
+    nova_cl_int readStatus = finishStatus == 0
+        ? enqueueRead(queue, outputBuffer, 1, 0, sizeof(probeValue), &probeValue, 0, nullptr, nullptr)
+        : finishStatus;
+    NOVA_LOGI("OPENCL_PROBE: kernel arg=%d enqueue=%d finish=%d read=%d value=0x%08x",
+        argStatus, enqueueStatus, finishStatus, readStatus, probeValue);
+
+    releaseMem(outputBuffer);
+    releaseKernel(kernel);
+    releaseProgram(program);
+    releaseQueue(queue);
     releaseContext(context);
     dlclose(lib);
-    if (!queue || queueStatus != 0) return utf8_to_jstring(env, "OPENCL_PROBE FAILED: command queue creation");
-    NOVA_LOGI("OPENCL_PROBE: PASS; platform/device/context/queue all succeeded");
-    return utf8_to_jstring(env, std::string("OPENCL_PROBE PASS\\nGPU: ") + name + "\\nVendor: " + vendor + "\\nVersion: " + version);
+    if (argStatus != 0 || enqueueStatus != 0 || finishStatus != 0 || readStatus != 0 || probeValue != 0x4e4f5641u) {
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: kernel execution or readback");
+    }
+    NOVA_LOGI("OPENCL_PROBE: PASS; platform/device/context/queue/compiler/kernel execution all succeeded");
+    return utf8_to_jstring(env, std::string("OPENCL_PROBE PASS\\nGPU: ") + name + "\\nVendor: " + vendor + "\\nVersion: " + version + "\\nKernel compile/execute/readback: PASS");
 }
