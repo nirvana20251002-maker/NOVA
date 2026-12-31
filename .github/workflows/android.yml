@@ -1,7 +1,7 @@
 name: Android CI
 on:
   push:
-    branches: [main]
+    branches: [main, experiment/upstream-snapdragon-opencl-b13815]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -29,6 +29,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - name: Fetch verified upstream Snapdragon OpenCL runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://github.com/ggml-org/llama.cpp/releases/download/b13815/llama-b13815-bin-android-arm64-snapdragon.tar.gz"
+          curl -fL --retry 3 "$URL" -o /tmp/llama-b13815.tar.gz
+          echo "124d41eee505e2960c03aeb2fe0dbdceb69a3a4b69823548afdeff569749b6f9  /tmp/llama-b13815.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/llama-b13815
+          tar -xzf /tmp/llama-b13815.tar.gz -C /tmp/llama-b13815
+          DEST="app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$DEST"
+          for lib in llama ggml ggml-opencl ggml-cpu ggml-rpc ggml-hexagon ggml-base adreno-opencl-kernels; do
+            test -s "/tmp/llama-b13815/lib/lib${lib}.so"
+            cp "/tmp/llama-b13815/lib/lib${lib}.so" "$DEST/"
+          done
+          echo "Packaged upstream b13815 ARM64 libraries:"
+          ls -lh "$DEST"
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Verify ARM64 APK contents
