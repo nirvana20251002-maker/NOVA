@@ -4,9 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** CPU baseline adapter with token-by-token output. */
+/** llama.cpp adapter using the bundled Snapdragon OpenCL backend with GPU-layer offload requested. */
 class LlamaCppEngine : InferenceEngine {
-    override val id: String = "llama.cpp-cpu"
+    override val id: String = "llama.cpp-snapdragon-opencl"
     private var bridge: NovaLlama? = null
     private var loaded = false
     @Volatile private var lastStage: String = "尚未开始推理"
