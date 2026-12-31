@@ -34,6 +34,8 @@ static llama_context * g_ctx = nullptr;
 static llama_sampler * g_sampler = nullptr;
 static std::mutex g_mutex;
 static std::once_flag g_backend_once;
+// Keep the selected backend device list alive for the full model lifetime.
+static ggml_backend_dev_t g_opencl_devices[2] = {nullptr, nullptr};
 static std::atomic<bool> g_cancel_requested{false};
 static constexpr int MAX_PROMPT_TOKENS = 1536;
 
@@ -135,14 +137,25 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
         NOVA_LOGI("backend init complete; device_count=%zu", count);
         for (size_t i = 0; i < count; ++i) {
             ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+            const char * name = ggml_backend_dev_name(dev);
             NOVA_LOGI("backend device[%zu]: name=%s description=%s type=%d",
-                i, ggml_backend_dev_name(dev), ggml_backend_dev_description(dev),
+                i, name, ggml_backend_dev_description(dev),
                 (int) ggml_backend_dev_type(dev));
         }
+        // Match the upstream Snapdragon runner's explicit GPUOpenCL device selection.
+        // Do not let llama.cpp choose among all registered devices (including HTP/NPU).
+        g_opencl_devices[0] = ggml_backend_dev_by_name("GPUOpenCL");
+        if (g_opencl_devices[0]) {
+            NOVA_LOGI("selected inference backend: %s", ggml_backend_dev_name(g_opencl_devices[0]));
+        } else {
+            NOVA_LOGE("required backend GPUOpenCL was not registered; refusing implicit device fallback");
+        }
     });
+    if (!g_opencl_devices[0]) return JNI_FALSE;
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
+    mp.devices = g_opencl_devices;
     mp.n_gpu_layers = -1; // b13815: negative means offload all eligible layers
     NOVA_LOGI("nativeLoad: begin model load");
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
