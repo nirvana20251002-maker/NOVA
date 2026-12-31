@@ -341,3 +341,86 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGetDiagnostics(JNIEnv *env, jobjec
     if (snapshot.empty()) snapshot = "尚无原生推理日志。请先尝试发送一条消息。\\n";
     return utf8_to_jstring(env, snapshot);
 }
+
+
+// Minimal in-process OpenCL probe. It deliberately does not initialize llama.cpp
+// or load a model, so failures are isolated to Android linker/OpenCL setup.
+#include <cstdint>
+typedef int32_t nova_cl_int;
+typedef uint32_t nova_cl_uint;
+typedef uint64_t nova_cl_device_type;
+typedef intptr_t nova_cl_context_properties;
+typedef struct _cl_platform_id * nova_cl_platform_id;
+typedef struct _cl_device_id * nova_cl_device_id;
+typedef struct _cl_context * nova_cl_context;
+typedef struct _cl_command_queue * nova_cl_command_queue;
+typedef void (*nova_cl_context_notify)(const char *, const void *, size_t, void *);
+static constexpr nova_cl_device_type NOVA_CL_DEVICE_TYPE_GPU = (1ULL << 2);
+static constexpr nova_cl_uint NOVA_CL_DEVICE_NAME = 0x102B;
+static constexpr nova_cl_uint NOVA_CL_DEVICE_VENDOR = 0x102C;
+static constexpr nova_cl_uint NOVA_CL_DEVICE_VERSION = 0x102F;
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_ai_nova_privateassistant_NovaLlama_nativeProbeOpenCL(JNIEnv *env, jobject) {
+    {
+        std::lock_guard<std::mutex> lock(g_diag_mutex);
+        g_diag_log.clear();
+    }
+    NOVA_LOGI("OPENCL_PROBE: begin; llama/model initialization is not called");
+    dlerror();
+    void *lib = dlopen("libOpenCL.so", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) {
+        const char *e = dlerror();
+        NOVA_LOGE("OPENCL_PROBE: dlopen failed: %s", e ? e : "unknown");
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: dlopen libOpenCL.so");
+    }
+    NOVA_LOGI("OPENCL_PROBE: dlopen succeeded");
+    auto getPlatforms = reinterpret_cast<nova_cl_int (*)(nova_cl_uint, nova_cl_platform_id *, nova_cl_uint *)>(dlsym(lib, "clGetPlatformIDs"));
+    auto getDevices = reinterpret_cast<nova_cl_int (*)(nova_cl_platform_id, nova_cl_device_type, nova_cl_uint, nova_cl_device_id *, nova_cl_uint *)>(dlsym(lib, "clGetDeviceIDs"));
+    auto getDeviceInfo = reinterpret_cast<nova_cl_int (*)(nova_cl_device_id, nova_cl_uint, size_t, void *, size_t *)>(dlsym(lib, "clGetDeviceInfo"));
+    auto createContext = reinterpret_cast<nova_cl_context (*)(const nova_cl_context_properties *, nova_cl_uint, const nova_cl_device_id *, nova_cl_context_notify, void *, nova_cl_int *)>(dlsym(lib, "clCreateContext"));
+    auto createQueue = reinterpret_cast<nova_cl_command_queue (*)(nova_cl_context, nova_cl_device_id, uint64_t, nova_cl_int *)>(dlsym(lib, "clCreateCommandQueue"));
+    auto releaseQueue = reinterpret_cast<nova_cl_int (*)(nova_cl_command_queue)>(dlsym(lib, "clReleaseCommandQueue"));
+    auto releaseContext = reinterpret_cast<nova_cl_int (*)(nova_cl_context)>(dlsym(lib, "clReleaseContext"));
+    if (!getPlatforms || !getDevices || !getDeviceInfo || !createContext || !createQueue || !releaseQueue || !releaseContext) {
+        NOVA_LOGE("OPENCL_PROBE: required OpenCL symbol missing");
+        dlclose(lib);
+        return utf8_to_jstring(env, "OPENCL_PROBE FAILED: required OpenCL symbol missing");
+    }
+    nova_cl_uint platformCount = 0;
+    nova_cl_int err = getPlatforms(0, nullptr, &platformCount);
+    NOVA_LOGI("OPENCL_PROBE: clGetPlatformIDs status=%d count=%u", err, platformCount);
+    if (err != 0 || platformCount == 0) { dlclose(lib); return utf8_to_jstring(env, "OPENCL_PROBE FAILED: no OpenCL platform"); }
+    std::vector<nova_cl_platform_id> platforms(platformCount);
+    err = getPlatforms(platformCount, platforms.data(), nullptr);
+    if (err != 0) { dlclose(lib); return utf8_to_jstring(env, "OPENCL_PROBE FAILED: platform enumeration"); }
+    nova_cl_device_id chosen = nullptr;
+    for (nova_cl_uint p = 0; p < platformCount && !chosen; ++p) {
+        nova_cl_uint count = 0;
+        err = getDevices(platforms[p], NOVA_CL_DEVICE_TYPE_GPU, 0, nullptr, &count);
+        NOVA_LOGI("OPENCL_PROBE: platform[%u] GPU enumeration status=%d count=%u", p, err, count);
+        if (err != 0 || count == 0) continue;
+        std::vector<nova_cl_device_id> devices(count);
+        err = getDevices(platforms[p], NOVA_CL_DEVICE_TYPE_GPU, count, devices.data(), nullptr);
+        if (err == 0) chosen = devices[0];
+    }
+    if (!chosen) { dlclose(lib); return utf8_to_jstring(env, "OPENCL_PROBE FAILED: no GPU device"); }
+    char name[256] = {}, vendor[256] = {}, version[256] = {};
+    getDeviceInfo(chosen, NOVA_CL_DEVICE_NAME, sizeof(name), name, nullptr);
+    getDeviceInfo(chosen, NOVA_CL_DEVICE_VENDOR, sizeof(vendor), vendor, nullptr);
+    getDeviceInfo(chosen, NOVA_CL_DEVICE_VERSION, sizeof(version), version, nullptr);
+    NOVA_LOGI("OPENCL_PROBE: GPU name=%s vendor=%s version=%s", name, vendor, version);
+    nova_cl_int createStatus = -999;
+    nova_cl_context context = createContext(nullptr, 1, &chosen, nullptr, nullptr, &createStatus);
+    NOVA_LOGI("OPENCL_PROBE: clCreateContext status=%d context=%p", createStatus, context);
+    if (!context || createStatus != 0) { dlclose(lib); return utf8_to_jstring(env, "OPENCL_PROBE FAILED: clCreateContext"); }
+    nova_cl_int queueStatus = -999;
+    nova_cl_command_queue queue = createQueue(context, chosen, 0, &queueStatus);
+    NOVA_LOGI("OPENCL_PROBE: clCreateCommandQueue status=%d queue=%p", queueStatus, queue);
+    if (queue) releaseQueue(queue);
+    releaseContext(context);
+    dlclose(lib);
+    if (!queue || queueStatus != 0) return utf8_to_jstring(env, "OPENCL_PROBE FAILED: command queue creation");
+    NOVA_LOGI("OPENCL_PROBE: PASS; platform/device/context/queue all succeeded");
+    return utf8_to_jstring(env, std::string("OPENCL_PROBE PASS\\nGPU: ") + name + "\\nVendor: " + vendor + "\\nVersion: " + version);
+}
