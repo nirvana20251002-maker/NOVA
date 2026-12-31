@@ -10,6 +10,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <thread>
+#include <dlfcn.h>
 #include "llama.h"
 
 static std::mutex g_diag_mutex;
@@ -120,15 +121,33 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 
-    std::call_once(g_backend_once, [] { llama_backend_init(); });
+    std::call_once(g_backend_once, [] {
+        void * opencl = dlopen("libOpenCL.so", RTLD_NOW | RTLD_LOCAL);
+        if (opencl) {
+            NOVA_LOGI("OpenCL loader: libOpenCL.so accessible in app linker namespace");
+            dlclose(opencl);
+        } else {
+            const char * error = dlerror();
+            NOVA_LOGE("OpenCL loader unavailable in app namespace: %s", error ? error : "unknown");
+        }
+        llama_backend_init();
+        const size_t count = ggml_backend_dev_count();
+        NOVA_LOGI("backend init complete; device_count=%zu", count);
+        for (size_t i = 0; i < count; ++i) {
+            ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+            NOVA_LOGI("backend device[%zu]: name=%s description=%s type=%d",
+                i, ggml_backend_dev_name(dev), ggml_backend_dev_description(dev),
+                (int) ggml_backend_dev_type(dev));
+        }
+    });
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    mp.n_gpu_layers = -1; // b13815: negative means offload all eligible layers
     NOVA_LOGI("nativeLoad: begin model load");
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
     if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
-    NOVA_LOGI("nativeLoad: model loaded");
+    NOVA_LOGI("nativeLoad: model loaded with requested GPU layer offload");
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
