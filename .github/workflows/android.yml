@@ -92,3 +92,35 @@ jobs:
             apk-sha256.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Collect ARM64 native libraries and Build IDs for crash symbolication
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native-symbols
+          find app/build app/src/main/jniLibs/arm64-v8a -type f -name '*.so' -print0 \
+            | while IFS= read -r -d '' file; do
+                relative="${file#./}"
+                mkdir -p "native-symbols/$(dirname "$relative")"
+                cp "$file" "native-symbols/$relative"
+              done
+          LLVM_READelf="$(find "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt" -type f -name llvm-readelf | head -n 1)"
+          test -n "$LLVM_READelf"
+          : > native-symbols/build-ids.txt
+          while IFS= read -r -d '' file; do
+            {
+              echo "===== $file ====="
+              "$LLVM_READelf" -n "$file" 2>/dev/null | grep -A1 'Build ID' || true
+              "$LLVM_READelf" -S "$file" 2>/dev/null | grep -E '\\.debug_(info|line)|\\.symtab' || true
+            } >> native-symbols/build-ids.txt
+          done < <(find native-symbols -type f -name '*.so' -print0)
+          tar -czf native-symbols-arm64.tar.gz native-symbols
+          test -s native-symbols-arm64.tar.gz
+
+      - name: Upload native crash symbolication package
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-native-symbols-arm64
+          path: native-symbols-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
