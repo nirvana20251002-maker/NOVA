@@ -114,6 +114,18 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
                 OutlinedButton(onClick = { diagnosticExporter.launch("NOVA-diagnostics.txt") }, enabled = !busy) {
                     Text("导出诊断日志")
                 }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            status = "正在执行独立 OpenCL 探针（不加载模型）…"
+                            val result = runCatching { engine.probeOpenCL() }
+                            status = result.getOrElse { "OpenCL 探针异常：${it.message ?: it.javaClass.simpleName}" }
+                            busy = false
+                        }
+                    },
+                    enabled = !busy && !generating
+                ) { Text("检测 OpenCL") }
                 Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy && !generating) {
                     Text(if (modelPath == null) "导入 GGUF 模型" else "更换模型")
                 }
