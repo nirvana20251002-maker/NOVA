@@ -111,7 +111,7 @@ jobs:
             {
               echo "===== $file ====="
               "$LLVM_READelf" -n "$file" 2>/dev/null | grep -A1 'Build ID' || true
-              "$LLVM_READelf" -S "$file" 2>/dev/null | grep -E '\\.debug_(info|line)|\\.symtab' || true
+              "$LLVM_READelf" -S "$file" 2>/dev/null | grep -E '\.debug_(info|line)|\.symtab' || true
             } >> native-symbols/build-ids.txt
           done < <(find native-symbols -type f -name '*.so' -print0)
           tar -czf native-symbols-arm64.tar.gz native-symbols
