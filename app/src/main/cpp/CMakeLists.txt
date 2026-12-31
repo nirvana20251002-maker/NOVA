@@ -16,7 +16,7 @@ if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
   message(FATAL_ERROR "The Snapdragon b13815 OpenCL package is arm64-v8a only")
 endif()
 
-set(NOVA_LLAMA_LIBDIR "${CMAKE_CURRENT_SOURCE_DIR}/../../jniLibs/arm64-v8a")
+set(NOVA_LLAMA_LIBDIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a")
 set(NOVA_LLAMA_LIBS
   llama ggml ggml-opencl ggml-cpu ggml-rpc ggml-hexagon ggml-base
 )
