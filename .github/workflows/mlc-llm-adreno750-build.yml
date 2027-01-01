@@ -41,12 +41,12 @@ jobs:
           python - <<'PY'
           import mlc_llm
           import tvm
-          from tvm import tirx
+          from tvm_tirx import tirx
 
           print("MLC Python package:", mlc_llm.__file__)
           print("TVM package:", tvm.__file__)
-          print("TVM TIRx is_buffer_var:", hasattr(tirx, "is_buffer_var"))
-          assert hasattr(tirx, "is_buffer_var"), "Prebuilt TVM wheel lacks the TIRx API required by this MLC source"
+          print("TVM TIRx is_tensor_var:", hasattr(tirx, "is_tensor_var"))
+          assert hasattr(tirx, "is_tensor_var"), "Prebuilt TVM wheel lacks the TIRx API used by the pinned MLC source"
           vulkan_enabled = tvm.runtime.enabled("vulkan")
           print("Prebuilt TVM Vulkan enabled:", vulkan_enabled)
           assert vulkan_enabled, "Official prebuilt TVM wheel does not expose Vulkan support"
