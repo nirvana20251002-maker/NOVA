@@ -88,7 +88,10 @@ jobs:
             -DTVM_TIRX_USE_METAL=OFF \
             -DTVM_USE_INSTALLED_TIRX=OFF \
             -DTVM_HIDE_PRIVATE_SYMBOLS=ON
-          cmake --build build --parallel 2
+          echo 'Starting pinned TVM/TIRx build with a 90-minute hard limit'
+          set -o pipefail
+          timeout --signal=TERM --kill-after=60s 90m cmake --build build --parallel 2 --verbose 2>&1 | tee "$GITHUB_WORKSPACE/tvm-build.log"
+          echo 'Pinned TVM/TIRx build completed'
           python -m pip uninstall -y mlc-ai-nightly-cpu apache-tvm || true
           python -m pip install -e python
           python - <<'PY'
