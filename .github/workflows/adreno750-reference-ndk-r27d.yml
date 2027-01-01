@@ -1,0 +1,94 @@
+name: Adreno 750 reference reproduction (NDK r27d)
+on:
+  push:
+    branches:
+      - experiment/adreno750-reference-feb2026
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-reference:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout NOVA repository (Vulkan mainline untouched)
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Install Android NDK r27d
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned NDK package
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "ndk;27.3.13750724"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+
+      - name: Prepare Khronos OpenCL headers and Android ICD link library
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/27.3.13750724"
+          SYSROOT="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          mkdir -p "$RUNNER_TEMP/opencl"
+          git clone --depth 1 https://github.com/KhronosGroup/OpenCL-Headers.git "$RUNNER_TEMP/opencl/OpenCL-Headers"
+          cp -R "$RUNNER_TEMP/opencl/OpenCL-Headers/CL" "$SYSROOT/usr/include/"
+          git clone --depth 1 https://github.com/KhronosGroup/OpenCL-ICD-Loader.git "$RUNNER_TEMP/opencl/OpenCL-ICD-Loader"
+          cmake -S "$RUNNER_TEMP/opencl/OpenCL-ICD-Loader" -B "$RUNNER_TEMP/opencl/loader-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DOPENCL_ICD_LOADER_HEADERS_DIR="$SYSROOT/usr/include" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=35 \
+            -DANDROID_STL=c++_static
+          cmake --build "$RUNNER_TEMP/opencl/loader-build" --parallel 4
+          install -D "$RUNNER_TEMP/opencl/loader-build/libOpenCL.so" "$SYSROOT/usr/lib/aarch64-linux-android/libOpenCL.so"
+
+      - name: Checkout llama.cpp at the reference-date revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/ggml-org/llama.cpp.git llama.cpp-reference
+          git -C llama.cpp-reference checkout --detach a0c91e8f9f69c11bbdb1111af20537e206f0866f
+          test "$(git -C llama.cpp-reference rev-parse HEAD)" = "a0c91e8f9f69c11bbdb1111af20537e206f0866f"
+
+      - name: Configure with the exact Adreno 750 reference CMake arguments
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -B llama.cpp-reference/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-35 \
+            -DANDROID_STL=c++_static \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_OPENCL=ON \
+            -DGGML_OPENCL_USE_ADRENO_KERNELS=ON \
+            -DGGML_OPENCL_EMBED_KERNELS=ON \
+            -DGGML_OPENMP=OFF
+
+      - name: Build upstream llama-cli and llama-bench
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build llama.cpp-reference/build --config Release --parallel 4
+          test -x llama.cpp-reference/build/bin/llama-cli
+          test -x llama.cpp-reference/build/bin/llama-bench
+          mkdir -p reference-package/bin
+          cp llama.cpp-reference/build/bin/llama-cli reference-package/bin/
+          cp llama.cpp-reference/build/bin/llama-bench reference-package/bin/
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libOpenCL.so" reference-package/
+          tar -czf adreno750-reference-ndk-r27d-arm64.tar.gz -C reference-package .
+
+      - name: Upload reference build
+        uses: actions/upload-artifact@v4
+        with:
+          name: adreno750-reference-ndk-r27d-arm64
+          path: adreno750-reference-ndk-r27d-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
