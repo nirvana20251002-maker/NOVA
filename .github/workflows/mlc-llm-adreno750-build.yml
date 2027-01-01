@@ -30,8 +30,15 @@ jobs:
 
       - name: Install host compiler dependencies
         run: |
+          set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y llvm-dev clang ocl-icd-opencl-dev
+          sudo apt-get install -y wget ca-certificates gnupg lsb-release ocl-icd-opencl-dev
+          wget -q https://apt.llvm.org/llvm.sh -O /tmp/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 18
+          sudo apt-get install -y llvm-18-dev clang-18
+          llvm-config-18 --version
+          clang-18 --version
           python -m pip install --upgrade 'cmake>=3.26' ninja scikit-build-core
 
       - name: Set up Android SDK
@@ -68,7 +75,7 @@ jobs:
           test -f CMakeLists.txt
           test -f 3rdparty/tvm-tirx/CMakeLists.txt
           mkdir -p build
-          LLVM_CONFIG="$(command -v llvm-config)"
+          LLVM_CONFIG="$(command -v llvm-config-18)"
           "$LLVM_CONFIG" --version
           cmake --version
           cmake -S . -B build -G Ninja \
