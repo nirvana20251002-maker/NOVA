@@ -92,7 +92,7 @@ jobs:
       - name: Install pinned MLC-LLM host package
         working-directory: mlc-llm
         env:
-          TVM_SOURCE_DIR: \${{ github.workspace }}/mlc-llm/3rdparty/tvm
+          TVM_SOURCE_DIR: ${{ github.workspace }}/mlc-llm/3rdparty/tvm
         run: |
           python -m pip install -r python/requirements.txt
           python -m pip install -e .
