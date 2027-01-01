@@ -27,7 +27,7 @@ jobs:
           echo "c40c320e0b88a5e455b0d8da68035a75aa93d4e2cf64c1aa435cf861ac31f00d  $ARCHIVE" | sha256sum --check
           mkdir -p /tmp/llama-b13885-runtime
           tar -xzf "$ARCHIVE" -C /tmp/llama-b13885-runtime
-          SOURCE=/tmp/llama-b13885-runtime/runtime/llama-b13885/lib
+          SOURCE=/tmp/llama-b13885-runtime/llama-b13885/lib
           DEST=app/src/main/jniLibs/arm64-v8a
           mkdir -p "$DEST"
           for lib in \
