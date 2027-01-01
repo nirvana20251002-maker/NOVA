@@ -38,10 +38,16 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
           python -m pip install psutil
+          # The pinned MLC source imports TIRx as a separate distribution.
+          # Install the exact TIRx version declared by its pinned submodule.
+          python -m pip install "apache-tvm-tirx==0.1.0a2"
           python - <<'PY'
           import mlc_llm
           import tvm
+          import tvm_tirx
           from tvm_tirx import tirx
+          print("TIRx package:", tvm_tirx.__file__)
+          print("TIRx version:", getattr(tvm_tirx, "__version__", "unknown"))
 
           print("MLC Python package:", mlc_llm.__file__)
           print("TVM package:", tvm.__file__)

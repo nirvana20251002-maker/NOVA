@@ -1,11 +1,7 @@
 name: Android CI
 on:
   push:
-    branches:
-      - main
-      - 'experiment/**'
-      - 'fix/**'
-      - '!experiment/mlc-llm-adreno750-prebuilt-vulkan'
+    branches: [main, 'experiment/**', 'fix/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
