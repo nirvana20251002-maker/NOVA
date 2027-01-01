@@ -1,0 +1,49 @@
+name: Verify official Snapdragon Android runtime
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - experiment/official-llama-snapdragon-b13885
+    paths:
+      - .github/workflows/verify-official-snapdragon-runtime.yml
+      - .gitmodules
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout NOVA and pinned upstream source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download exact official Android Snapdragon release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13885/llama-b13885-bin-android-arm64-snapdragon.tar.gz" \
+            --output /tmp/llama-b13885-bin-android-arm64-snapdragon.tar.gz
+          echo "c40c320e0b88a5e455b0d8da68035a75aa93d4e2cf64c1aa435cf861ac31f00d  /tmp/llama-b13885-bin-android-arm64-snapdragon.tar.gz" | sha256sum --check
+
+      - name: Extract without modifying upstream files and record manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p runtime
+          tar -xzf /tmp/llama-b13885-bin-android-arm64-snapdragon.tar.gz -C runtime
+          find runtime -type f -printf '%P\t%s bytes\n' | sort | tee runtime-files.txt
+
+      - name: Preserve verified runtime as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-llama-b13885-android-arm64-snapdragon
+          path: |
+            runtime/
+            runtime-files.txt
+          if-no-files-found: error
+          retention-days: 30
