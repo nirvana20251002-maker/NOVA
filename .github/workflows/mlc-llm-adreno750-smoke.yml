@@ -1,0 +1,97 @@
+name: MLC-LLM Android Adreno 750 smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - experiment/mlc-llm-adreno750
+    paths:
+      - .github/workflows/mlc-llm-adreno750-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build-mlc-chat:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout NOVA experiment branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
+        run: |
+          sdkmanager "ndk;27.0.11718014" "cmake;3.22.1"
+          yes | sdkmanager --licenses
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install MLC LLM host package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
+
+      - name: Fetch pinned upstream MLC-LLM source
+        run: |
+          git clone https://github.com/mlc-ai/mlc-llm.git mlc-llm
+          cd mlc-llm
+          git checkout f84d991c7da97a210af740e670f451b01662f5e1
+          git submodule update --init --recursive
+
+      - name: Build Android runtime and Qwen3 smoke-test model library
+        working-directory: mlc-llm/android/MLCChat
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/27.0.11718014
+          TVM_SOURCE_DIR: ${{ github.workspace }}/mlc-llm/3rdparty/tvm
+          MLC_LLM_SOURCE_DIR: ${{ github.workspace }}/mlc-llm
+          TVM_NDK_CC: ${{ env.ANDROID_HOME }}/ndk/27.0.11718014/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+        run: |
+          cat > mlc-package-config.json <<'EOF'
+          {
+            "device": "android",
+            "model_list": [
+              {
+                "model": "HF://mlc-ai/Qwen3-0.6B-q0f16-MLC",
+                "model_id": "Qwen3-0.6B-q0f16-MLC",
+                "estimated_vram_bytes": 3000000000,
+                "overrides": {
+                  "prefill_chunk_size": 128,
+                  "context_window_size": 2048
+                }
+              }
+            ]
+          }
+          EOF
+          mlc_llm package
+          ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Verify APK and native libraries
+        run: |
+          APK=mlc-llm/android/MLCChat/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -l "$APK" | grep -E 'libtvm4j_runtime_packed.so|libmlc'
+          sha256sum "$APK"
+
+      - name: Upload MLC Chat APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlc-llm-adreno750-smoke-test-apk
+          path: mlc-llm/android/MLCChat/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
