@@ -12,7 +12,7 @@ android {
         applicationId = "ai.nova.privateassistant"
         minSdk = 28
         targetSdk = 35
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
         val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
         val commitId = System.getenv("GITHUB_SHA")?.take(7) ?: "local"
