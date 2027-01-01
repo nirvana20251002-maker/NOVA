@@ -28,6 +28,12 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Install host compiler dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-dev clang-18 ocl-icd-opencl-dev
+          python -m pip install --upgrade 'cmake>=3.24' ninja scikit-build-core
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -44,10 +50,7 @@ jobs:
       - name: Install MLC LLM host package
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
           python -m pip install psutil
-          python -c "import mlc_llm; print('MLC Python package:', mlc_llm.__file__)"
-          python -m mlc_llm package --help
 
       - name: Fetch pinned upstream MLC-LLM source
         run: |
@@ -55,6 +58,46 @@ jobs:
           cd mlc-llm
           git checkout f84d991c7da97a210af740e670f451b01662f5e1
           git submodule update --init --recursive
+          echo 'TVM submodule commit:'
+          git -C 3rdparty/tvm rev-parse HEAD
+
+      - name: Build pinned TVM compiler from the MLC submodule
+        working-directory: mlc-llm/3rdparty/tvm
+        run: |
+          mkdir -p build
+          cp cmake/config.cmake build/config.cmake
+          cat >> build/config.cmake <<'EOF'
+          set(CMAKE_BUILD_TYPE RelWithDebInfo)
+          set(USE_LLVM "/usr/bin/llvm-config-18")
+          set(HIDE_PRIVATE_SYMBOLS ON)
+          set(USE_CUDA OFF)
+          set(USE_ROCM OFF)
+          set(USE_METAL OFF)
+          set(USE_VULKAN OFF)
+          set(USE_OPENCL ON)
+          EOF
+          cmake -S . -B build -G Ninja
+          cmake --build build --parallel 2
+          python -m pip uninstall -y mlc-ai-nightly-cpu apache-tvm || true
+          python -m pip install -e python
+          python - <<'PY'
+          import tvm
+          from tvm import tirx
+          print('TVM module:', tvm.__file__)
+          print('TVM commit:', tvm.support.libinfo().get('GIT_COMMIT_HASH'))
+          print('tirx.is_buffer_var:', hasattr(tirx, 'is_buffer_var'))
+          assert hasattr(tirx, 'is_buffer_var'), 'Pinned TVM does not expose the API required by pinned MLC-LLM'
+          PY
+
+      - name: Install pinned MLC-LLM host package
+        working-directory: mlc-llm
+        env:
+          TVM_SOURCE_DIR: \${{ github.workspace }}/mlc-llm/3rdparty/tvm
+        run: |
+          python -m pip install -r python/requirements.txt
+          python -m pip install -e .
+          python -c "import mlc_llm; print('MLC Python package:', mlc_llm.__file__)"
+          python -m mlc_llm package --help
 
       - name: Build Android runtime and Qwen3 smoke-test model library
         working-directory: mlc-llm/android/MLCChat
