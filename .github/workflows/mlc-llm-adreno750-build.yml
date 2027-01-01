@@ -31,7 +31,7 @@ jobs:
       - name: Install host compiler dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm-18-dev clang-18 ocl-icd-opencl-dev
+          sudo apt-get install -y llvm-dev clang ocl-icd-opencl-dev
           python -m pip install --upgrade 'cmake>=3.24' ninja scikit-build-core
 
       - name: Set up Android SDK
@@ -68,7 +68,7 @@ jobs:
           cp cmake/config.cmake build/config.cmake
           cat >> build/config.cmake <<'EOF'
           set(CMAKE_BUILD_TYPE RelWithDebInfo)
-          set(USE_LLVM "/usr/bin/llvm-config-18")
+          set(USE_LLVM "/usr/bin/llvm-config")
           set(HIDE_PRIVATE_SYMBOLS ON)
           set(USE_CUDA OFF)
           set(USE_ROCM OFF)
