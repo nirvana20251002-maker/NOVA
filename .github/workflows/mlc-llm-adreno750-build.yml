@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y llvm-dev clang ocl-icd-opencl-dev
-          python -m pip install --upgrade 'cmake>=3.24' ninja scikit-build-core
+          python -m pip install --upgrade 'cmake>=3.26' ninja scikit-build-core
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -70,18 +70,17 @@ jobs:
           mkdir -p build
           LLVM_CONFIG="$(command -v llvm-config)"
           "$LLVM_CONFIG" --version
-          cat > build/config.cmake <<EOF
-          set(CMAKE_BUILD_TYPE RelWithDebInfo)
-          set(TVM_TIRX_USE_LLVM "${LLVM_CONFIG}")
-          set(TVM_TIRX_USE_OPENCL ON)
-          set(TVM_TIRX_USE_VULKAN OFF)
-          set(TVM_TIRX_USE_CUDA OFF)
-          set(TVM_TIRX_USE_ROCM OFF)
-          set(TVM_TIRX_USE_METAL OFF)
-          set(TVM_USE_INSTALLED_TIRX OFF)
-          set(TVM_HIDE_PRIVATE_SYMBOLS ON)
-          EOF
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --version
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DTVM_TIRX_USE_LLVM="$LLVM_CONFIG" \
+            -DTVM_TIRX_USE_OPENCL=ON \
+            -DTVM_TIRX_USE_VULKAN=OFF \
+            -DTVM_TIRX_USE_CUDA=OFF \
+            -DTVM_TIRX_USE_ROCM=OFF \
+            -DTVM_TIRX_USE_METAL=OFF \
+            -DTVM_USE_INSTALLED_TIRX=OFF \
+            -DTVM_HIDE_PRIVATE_SYMBOLS=ON
           cmake --build build --parallel 2
           python -m pip uninstall -y mlc-ai-nightly-cpu apache-tvm || true
           python -m pip install -e python
