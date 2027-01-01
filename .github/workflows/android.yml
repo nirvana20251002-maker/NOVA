@@ -11,12 +11,43 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Setup and dependency installation are outside the strict 180-second build budget.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch pinned Khronos Vulkan-Headers
-        run: git clone --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers.git Vulkan-Headers
+        with:
+          submodules: recursive
+      - name: Fetch and verify official b13885 Snapdragon Android runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE=/tmp/llama-b13885-bin-android-arm64-snapdragon.tar.gz
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13885/llama-b13885-bin-android-arm64-snapdragon.tar.gz" \
+            --output "$ARCHIVE"
+          echo "c40c320e0b88a5e455b0d8da68035a75aa93d4e2cf64c1aa435cf861ac31f00d  $ARCHIVE" | sha256sum --check
+          mkdir -p /tmp/llama-b13885-runtime
+          tar -xzf "$ARCHIVE" -C /tmp/llama-b13885-runtime
+          SOURCE=/tmp/llama-b13885-runtime/runtime/llama-b13885/lib
+          DEST=app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$DEST"
+          for lib in \
+            libadreno-opencl-kernels.so \
+            libggml-base.so \
+            libggml-cpu.so \
+            libggml-hexagon.so \
+            libggml-htp-v73.so \
+            libggml-htp-v75.so \
+            libggml-htp-v79.so \
+            libggml-htp-v81.so \
+            libggml-htp-v85.so \
+            libggml-opencl.so \
+            libggml-rpc.so \
+            libggml.so \
+            libllama.so; do
+            test -s "$SOURCE/$lib"
+            cp "$SOURCE/$lib" "$DEST/$lib"
+          done
+          sha256sum "$DEST"/*.so | sort
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,11 +58,6 @@ jobs:
           mkdir -p app/build/signing
           base64 --decode .github/keys/nova-debug.keystore.b64 > .github/keys/nova-debug.keystore
           keytool -list -keystore .github/keys/nova-debug.keystore -storepass android -alias androiddebugkey
-      - name: Install Vulkan shader compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y glslc libvulkan-dev
-          glslc --version
       - name: Install Android native toolchain
         shell: bash
         run: |
@@ -49,25 +75,20 @@ jobs:
           gradle-version: "8.11.1"
       - name: Clean stale Android native build cache
         run: rm -rf app/.cxx app/build/intermediates/cxx
-      - name: Add swap space for Vulkan shader compilation
-        if: always()
-        shell: bash
-        run: |
-          if ! swapon --show | grep -q /swapfile; then
-            sudo fallocate -l 8G /swapfile
-            sudo chmod 600 /swapfile
-            sudo mkswap /swapfile
-            sudo swapon /swapfile
-          fi
-          free -h
-          swapon --show
-      - name: Build debug APK
+      - name: Build debug APK against the official prebuilt engine
         timeout-minutes: 25
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
-          GGML_VULKAN_SHADER_CONCURRENCY: 1
         run: gradle --max-workers=2 assembleDebug
-      - name: Package unstripped ARM64 native symbols
+      - name: Verify official OpenCL and Hexagon libraries are packaged
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/lib(ggml-opencl|ggml-hexagon|ggml-htp-v79|adreno-opencl-kernels|llama)\.so'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libggml-opencl.so'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libggml-hexagon.so'
+      - name: Package unstripped ARM64 NOVA bridge symbols
         shell: bash
         run: |
           set -euo pipefail
@@ -82,7 +103,7 @@ jobs:
           done
           find native-symbols -type f -name '*.so' -print
           test -n "$(find native-symbols -type f -name '*.so' -print -quit)"
-          printf 'commit=%s\\nrun_number=%s\\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > native-symbols/BUILD.txt
+          printf 'commit=%s\nrun_number=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > native-symbols/BUILD.txt
           NDK_LLVM="$(find "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt" -type f -name llvm-readelf | head -n 1)"
           while IFS= read -r file; do
             echo "===== $file ====="
