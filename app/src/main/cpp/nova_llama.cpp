@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <thread>
 #include "llama.h"
+#include "ggml-backend.h"
+#include <dlfcn.h>
 
 static std::mutex g_diag_mutex;
 static std::string g_diag_log;
@@ -43,11 +45,45 @@ static llama_context * g_ctx = nullptr;
 static llama_sampler * g_sampler = nullptr;
 static std::mutex g_mutex;
 static std::once_flag g_backend_once;
+static bool g_backend_ready = false;
 static std::atomic<bool> g_cancel_requested{false};
 static constexpr int MAX_PROMPT_TOKENS = 768; // 1024-token context minus 256-token generation budget
 
 static bool nova_abort_callback(void *) {
     return g_cancel_requested.load(std::memory_order_relaxed);
+}
+
+// NOVA-side loader glue: discover the untouched official backend plugins beside
+// the loaded libllama.so. JNI method names and signatures remain unchanged.
+static bool nova_load_official_backends() {
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void *>(llama_backend_init), &info) == 0 || !info.dli_fname) {
+        NOVA_LOGE("nativeLoad: dladdr could not locate official libllama.so");
+        return false;
+    }
+
+    std::string runtimeLibDir(info.dli_fname);
+    const size_t slash = runtimeLibDir.find_last_of('/');
+    if (slash == std::string::npos) {
+        NOVA_LOGE("nativeLoad: invalid libllama.so path: %s", runtimeLibDir.c_str());
+        return false;
+    }
+    runtimeLibDir.resize(slash);
+
+    NOVA_LOGI("nativeLoad: loading official GGML backend plugins from %s", runtimeLibDir.c_str());
+    ggml_backend_load_all_from_path(runtimeLibDir.c_str());
+
+    bool openclAvailable = false;
+    for (size_t i = 0; i < ggml_backend_reg_count(); ++i) {
+        const char *name = ggml_backend_reg_name(ggml_backend_reg_get(i));
+        NOVA_LOGI("nativeLoad: registered backend=%s", name ? name : "(unknown)");
+        if (name && std::strcmp(name, "OpenCL") == 0) openclAvailable = true;
+    }
+    if (!openclAvailable) {
+        NOVA_LOGE("nativeLoad: official OpenCL backend did not register; refusing silent CPU-only fallback");
+        return false;
+    }
+    return true;
 }
 
 
@@ -131,20 +167,22 @@ Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 
     std::call_once(g_backend_once, [] {
-        llama_backend_init();
-        // llama_log_set uses GGML's callback type and forwards backend logs
-        // from worker threads; nova_log serializes writes into the diagnostic buffer.
+        // Install logging before loading the official dynamic backend plugins.
         llama_log_set(nova_ggml_log, nullptr);
-        NOVA_LOGI("nativeLoad: llama.cpp/GGML diagnostic callback installed");
+        g_backend_ready = nova_load_official_backends();
+        if (!g_backend_ready) return;
+        llama_backend_init();
+        NOVA_LOGI("nativeLoad: official llama.cpp/GGML backends initialized");
     });
+    if (!g_backend_ready) return JNI_FALSE;
     const std::string modelPath = jstring_to_utf8(env, path);
     if (modelPath.empty()) return JNI_FALSE;
     llama_model_params mp = llama_model_default_params();
-    // Keep the Adreno Vulkan path enabled while limiting the initial offload to
-    // eight layers. llama.cpp's backend logs are the authority for actual offload.
+    // Request Adreno OpenCL offload while limiting the initial request to eight
+    // layers. Official backend logs remain the authority for actual offload.
     constexpr int requestedGpuLayers = 8;
     mp.n_gpu_layers = requestedGpuLayers;
-    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=VULKAN", requestedGpuLayers);
+    NOVA_LOGI("nativeLoad: begin model load requested_gpu_layers=%d backend=OPENCL", requestedGpuLayers);
     g_model = llama_model_load_from_file(modelPath.c_str(), mp);
     if (!g_model) { NOVA_LOGE("nativeLoad: model load failed"); return JNI_FALSE; }
     NOVA_LOGI("nativeLoad: model loaded; requested_gpu_layers=%d", requestedGpuLayers);
@@ -236,7 +274,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
     NOVA_LOGI("nativeGenerate: sampler reset begin");
     llama_sampler_reset(g_sampler);
     NOVA_LOGI("nativeGenerate: sampler reset complete; KV clear begin");
-    llama_kv_self_clear(g_ctx);
+    llama_memory_clear(llama_get_memory(g_ctx), false);
     NOVA_LOGI("nativeGenerate: KV clear complete");
     constexpr int PROMPT_CHUNK_TOKENS = 64;
     NOVA_LOGI("nativeGenerate: prompt decode begin chunks=%d chunk_size=%d", (tokenized + PROMPT_CHUNK_TOKENS - 1) / PROMPT_CHUNK_TOKENS, PROMPT_CHUNK_TOKENS);
@@ -262,7 +300,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
                 return env->NewStringUTF("!NOVA_CANCELLED!");
             }
             NOVA_LOGE("nativeGenerate: prompt decode failed at offset=%d count=%d status=%d; GGML_STATUS_FAILED=-3, GGML_STATUS_ALLOC_FAILED=-2", offset, count, decodeStatus);
-            NOVA_LOGE("nativeGenerate: inspect preceding GGML/Vulkan lines for the first backend error before this status");
+            NOVA_LOGE("nativeGenerate: inspect preceding GGML/OpenCL lines for the first backend error before this status");
             if (callbackClass) env->DeleteLocalRef(callbackClass);
             return env->NewStringUTF("!NOVA_ERROR!输入解码失败，请缩短对话后重试");
         }
