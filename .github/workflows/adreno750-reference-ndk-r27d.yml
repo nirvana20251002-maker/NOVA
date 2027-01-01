@@ -19,13 +19,13 @@ jobs:
 
       - name: Install Android NDK r27d
         uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.3.13750724
 
-      - name: Install pinned NDK package
+      - name: Set NDK path
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "ndk;27.3.13750724"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
 
       - name: Prepare Khronos OpenCL headers and Android ICD link library
