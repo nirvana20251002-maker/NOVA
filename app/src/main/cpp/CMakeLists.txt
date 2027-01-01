@@ -26,6 +26,11 @@ set_target_properties(nova_official_ggml PROPERTIES
   IMPORTED_LOCATION "${NOVA_OFFICIAL_RUNTIME_LIB_DIR}/libggml.so"
 )
 
+add_library(nova_official_ggml_base SHARED IMPORTED GLOBAL)
+set_target_properties(nova_official_ggml_base PROPERTIES
+  IMPORTED_LOCATION "${NOVA_OFFICIAL_RUNTIME_LIB_DIR}/libggml-base.so"
+)
+
 add_library(nova-llama SHARED nova_llama.cpp)
 target_compile_features(nova-llama PRIVATE cxx_std_17)
 target_include_directories(nova-llama PRIVATE
@@ -35,6 +40,7 @@ target_include_directories(nova-llama PRIVATE
 target_link_libraries(nova-llama PRIVATE
   nova_official_llama
   nova_official_ggml
+  nova_official_ggml_base
   android
   log
   dl
