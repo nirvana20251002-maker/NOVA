@@ -75,9 +75,18 @@ static bool nova_load_official_backends() {
 
     bool openclAvailable = false;
     for (size_t i = 0; i < ggml_backend_reg_count(); ++i) {
-        const char *name = ggml_backend_reg_name(ggml_backend_reg_get(i));
+        ggml_backend_reg_t reg = ggml_backend_reg_get(i);
+        const char *name = ggml_backend_reg_name(reg);
         NOVA_LOGI("nativeLoad: registered backend=%s", name ? name : "(unknown)");
-        if (name && std::strcmp(name, "OpenCL") == 0) openclAvailable = true;
+        if (name && std::strcmp(name, "OpenCL") == 0) {
+            const size_t deviceCount = ggml_backend_reg_dev_count(reg);
+            NOVA_LOGI("nativeLoad: OpenCL device_count=%zu", deviceCount);
+            for (size_t deviceIndex = 0; deviceIndex < deviceCount; ++deviceIndex) {
+                ggml_backend_dev_t device = ggml_backend_reg_dev_get(reg, deviceIndex);
+                NOVA_LOGI("nativeLoad: OpenCL device[%zu]=%s", deviceIndex, ggml_backend_dev_name(device));
+            }
+            openclAvailable = deviceCount > 0;
+        }
     }
     if (!openclAvailable) {
         NOVA_LOGE("nativeLoad: official OpenCL backend did not register; refusing silent CPU-only fallback");
