@@ -1,4 +1,4 @@
-name: MLC-LLM Android Adreno 750 build
+name: MLC Android Adreno 750 prebuilt-host Vulkan build
 
 on:
   workflow_dispatch:
@@ -28,18 +28,29 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Install host compiler dependencies
+      - name: Install official prebuilt MLC host packages
+        timeout-minutes: 20
         run: |
           set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y wget ca-certificates gnupg lsb-release ocl-icd-opencl-dev
-          wget -q https://apt.llvm.org/llvm.sh -O /tmp/llvm.sh
-          chmod +x /tmp/llvm.sh
-          sudo /tmp/llvm.sh 18
-          sudo apt-get install -y llvm-18-dev clang-18
-          llvm-config-18 --version
-          clang-18 --version
-          python -m pip install --upgrade 'cmake>=3.26' ninja scikit-build-core
+          sudo apt-get install -y ca-certificates git git-lfs libvulkan1 libvulkan-dev
+          git lfs install
+          python -m pip install --upgrade pip
+          python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
+          python - <<'PY'
+          import mlc_llm
+          import tvm
+          from tvm import tirx
+
+          print("MLC Python package:", mlc_llm.__file__)
+          print("TVM package:", tvm.__file__)
+          print("TVM TIRx is_buffer_var:", hasattr(tirx, "is_buffer_var"))
+          assert hasattr(tirx, "is_buffer_var"), "Prebuilt TVM wheel lacks the TIRx API required by this MLC source"
+          vulkan_enabled = tvm.runtime.enabled("vulkan")
+          print("Prebuilt TVM Vulkan enabled:", vulkan_enabled)
+          assert vulkan_enabled, "Official prebuilt TVM wheel does not expose Vulkan support"
+          PY
+          python -m mlc_llm package --help
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -47,79 +58,38 @@ jobs:
           packages: ''
 
       - name: Install Android NDK and CMake
+        timeout-minutes: 20
         run: |
+          set -euxo pipefail
           yes | sdkmanager --licenses
           sdkmanager "ndk;27.0.11718014" "cmake;3.22.1"
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install MLC LLM host package
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install psutil
-
       - name: Fetch pinned upstream MLC-LLM source
+        timeout-minutes: 20
         run: |
+          set -euxo pipefail
           git clone https://github.com/mlc-ai/mlc-llm.git mlc-llm
           cd mlc-llm
           git checkout f84d991c7da97a210af740e670f451b01662f5e1
           git submodule update --init --recursive
-          echo 'TVM submodule commit:'
-          git -C 3rdparty/tvm rev-parse HEAD
-
-      - name: Build pinned TVM compiler from the MLC submodule
-        working-directory: mlc-llm/3rdparty/tvm
-        run: |
-          set -euxo pipefail
-          test -f CMakeLists.txt
-          test -f 3rdparty/tvm-tirx/CMakeLists.txt
-          mkdir -p build
-          LLVM_CONFIG="$(command -v llvm-config-18)"
-          "$LLVM_CONFIG" --version
-          cmake --version
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DTVM_TIRX_USE_LLVM="$LLVM_CONFIG" \
-            -DTVM_TIRX_USE_OPENCL=ON \
-            -DTVM_TIRX_USE_VULKAN=OFF \
-            -DTVM_TIRX_USE_CUDA=OFF \
-            -DTVM_TIRX_USE_ROCM=OFF \
-            -DTVM_TIRX_USE_METAL=OFF \
-            -DTVM_USE_INSTALLED_TIRX=OFF \
-            -DTVM_HIDE_PRIVATE_SYMBOLS=ON
-          echo 'Starting pinned TVM/TIRx build with a 90-minute hard limit'
-          set -o pipefail
-          timeout --signal=TERM --kill-after=60s 90m cmake --build build --parallel 2 --verbose 2>&1 | tee "$GITHUB_WORKSPACE/tvm-build.log"
-          echo 'Pinned TVM/TIRx build completed'
-          python -m pip uninstall -y mlc-ai-nightly-cpu apache-tvm || true
-          python -m pip install -e python
-          python - <<'PY'
-          import tvm
-          from tvm import tirx
-          print('TVM module:', tvm.__file__)
-          print('TVM commit:', tvm.support.libinfo().get('GIT_COMMIT_HASH'))
-          print('tirx.is_buffer_var:', hasattr(tirx, 'is_buffer_var'))
-          assert hasattr(tirx, 'is_buffer_var'), 'Pinned TVM does not expose the API required by pinned MLC-LLM'
-          PY
-
-      - name: Install pinned MLC-LLM host package
-        working-directory: mlc-llm
-        env:
-          TVM_SOURCE_DIR: ${{ github.workspace }}/mlc-llm/3rdparty/tvm
-        run: |
-          python -m pip install -r python/requirements.txt
-          python -m pip install -e .
-          python -c "import mlc_llm; print('MLC Python package:', mlc_llm.__file__)"
-          python -m mlc_llm package --help
+          echo "MLC source commit: $(git rev-parse HEAD)"
+          echo "TVM runtime source commit: $(git -C 3rdparty/tvm rev-parse HEAD)"
 
       - name: Build Android runtime and Qwen3 smoke-test model library
         working-directory: mlc-llm/android/MLCChat
+        timeout-minutes: 90
+        env:
+          MLC_JIT_POLICY: REDO
         run: |
+          set -euxo pipefail
           export ANDROID_NDK="$ANDROID_HOME/ndk/27.0.11718014"
           export TVM_SOURCE_DIR="$GITHUB_WORKSPACE/mlc-llm/3rdparty/tvm"
           export MLC_LLM_SOURCE_DIR="$GITHUB_WORKSPACE/mlc-llm"
           export TVM_NDK_CC="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          test -x "$TVM_NDK_CC"
           cat > mlc-package-config.json <<'EOF'
           {
             "device": "android",
@@ -136,20 +106,32 @@ jobs:
             ]
           }
           EOF
-          python -m mlc_llm package
-          ./gradlew --no-daemon :app:assembleDebug
+          timeout --signal=TERM --kill-after=60s 80m python -m mlc_llm package 2>&1 | tee "$GITHUB_WORKSPACE/mlc-package.log"
+          test -s dist/lib/mlc4j/output/arm64-v8a/libtvm4j_runtime_packed.so
+          test -s dist/lib/mlc4j/output/tvm4j_core.jar
+
+      - name: Build Android APK
+        working-directory: mlc-llm/android/MLCChat
+        timeout-minutes: 45
+        run: |
+          set -euxo pipefail
+          timeout --signal=TERM --kill-after=60s 40m ./gradlew --no-daemon --stacktrace :app:assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/gradle-build.log"
 
       - name: Verify APK and native libraries
         run: |
+          set -euxo pipefail
           APK=mlc-llm/android/MLCChat/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           unzip -l "$APK" | grep -E 'libtvm4j_runtime_packed.so|libmlc'
           sha256sum "$APK"
 
-      - name: Upload MLC Chat APK
+      - name: Upload MLC Chat APK and build logs
         uses: actions/upload-artifact@v4
         with:
-          name: mlc-llm-adreno750-smoke-test-apk
-          path: mlc-llm/android/MLCChat/app/build/outputs/apk/debug/app-debug.apk
+          name: mlc-llm-adreno750-prebuilt-vulkan-apk
+          path: |
+            mlc-llm/android/MLCChat/app/build/outputs/apk/debug/app-debug.apk
+            mlc-package.log
+            gradle-build.log
           if-no-files-found: error
           retention-days: 30
