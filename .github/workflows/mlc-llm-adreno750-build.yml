@@ -64,19 +64,24 @@ jobs:
       - name: Build pinned TVM compiler from the MLC submodule
         working-directory: mlc-llm/3rdparty/tvm
         run: |
+          set -euxo pipefail
+          test -f CMakeLists.txt
+          test -f 3rdparty/tvm-tirx/CMakeLists.txt
           mkdir -p build
-          cp cmake/config.cmake build/config.cmake
-          cat >> build/config.cmake <<'EOF'
+          LLVM_CONFIG="$(command -v llvm-config)"
+          "$LLVM_CONFIG" --version
+          cat > build/config.cmake <<EOF
           set(CMAKE_BUILD_TYPE RelWithDebInfo)
-          set(USE_LLVM "/usr/bin/llvm-config")
-          set(HIDE_PRIVATE_SYMBOLS ON)
-          set(USE_CUDA OFF)
-          set(USE_ROCM OFF)
-          set(USE_METAL OFF)
-          set(USE_VULKAN OFF)
-          set(USE_OPENCL ON)
+          set(TVM_TIRX_USE_LLVM "${LLVM_CONFIG}")
+          set(TVM_TIRX_USE_OPENCL ON)
+          set(TVM_TIRX_USE_VULKAN OFF)
+          set(TVM_TIRX_USE_CUDA OFF)
+          set(TVM_TIRX_USE_ROCM OFF)
+          set(TVM_TIRX_USE_METAL OFF)
+          set(TVM_USE_INSTALLED_TIRX OFF)
+          set(TVM_HIDE_PRIVATE_SYMBOLS ON)
           EOF
-          cmake -S . -B build -G Ninja
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build --parallel 2
           python -m pip uninstall -y mlc-ai-nightly-cpu apache-tvm || true
           python -m pip install -e python
