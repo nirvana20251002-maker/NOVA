@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - 'experiment/mlc-llm-adreno750*'
+      - 'experiment/mlc-llm-adreno750-prebuilt-vulkan'
 
 permissions:
   contents: read
@@ -37,6 +37,7 @@ jobs:
           git lfs install
           python -m pip install --upgrade pip
           python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
+          python -m pip install psutil
           python - <<'PY'
           import mlc_llm
           import tvm
