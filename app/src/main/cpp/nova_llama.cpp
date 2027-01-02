@@ -33,7 +33,7 @@ static void nova_log(int priority, const char * format, ...) {
     { std::lock_guard<std::mutex> pathLock(g_diag_path_mutex); path = g_diag_path; }
     if (!path.empty()) {
         std::ofstream file(path, std::ios::out | std::ios::app);
-        if (file.is_open()) { file << line << "\\n"; file.flush(); }
+        if (file.is_open()) { file << line << "\n"; file.flush(); }
     }
 }
 #define NOVA_LOGI(...) nova_log(ANDROID_LOG_INFO, __VA_ARGS__)
