@@ -5,11 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** llama.cpp adapter; Vulkan is enabled in the native build and GPU layers are requested. */
+/** llama.cpp adapter using the official b13885 Snapdragon runtime with OpenCL backend. */
 class LlamaCppEngine(context: Context) : InferenceEngine {
     private val appContext = context.applicationContext
     private val diagnosticPrefs = appContext.getSharedPreferences("nova_diagnostics", Context.MODE_PRIVATE)
-    override val id: String = "llama.cpp-vulkan-gpu-offload-requested"
+    override val id: String = "llama.cpp-b13885-snapdragon-opencl"
     private var bridge: NovaLlama? = null
     private var loaded = false
     @Volatile private var lastStage: String =
