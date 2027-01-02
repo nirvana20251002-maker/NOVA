@@ -9,6 +9,7 @@
 #include <android/log.h>
 #include <cstdarg>
 #include <cstdio>
+#include <fstream>
 #include <thread>
 #include "llama.h"
 #include "ggml-backend.h"
@@ -16,6 +17,8 @@
 
 static std::mutex g_diag_mutex;
 static std::string g_diag_log;
+static std::mutex g_diag_path_mutex;
+static std::string g_diag_path;
 static void nova_log(int priority, const char * format, ...) {
     char line[1200];
     va_list args;
@@ -26,6 +29,12 @@ static void nova_log(int priority, const char * format, ...) {
     std::lock_guard<std::mutex> lock(g_diag_mutex);
     g_diag_log.append(line).append("\n");
     if (g_diag_log.size() > 128 * 1024) g_diag_log.erase(0, g_diag_log.size() - 96 * 1024);
+    std::string path;
+    { std::lock_guard<std::mutex> pathLock(g_diag_path_mutex); path = g_diag_path; }
+    if (!path.empty()) {
+        std::ofstream file(path, std::ios::out | std::ios::app);
+        if (file.is_open()) { file << line << "\\n"; file.flush(); }
+    }
 }
 #define NOVA_LOGI(...) nova_log(ANDROID_LOG_INFO, __VA_ARGS__)
 #define NOVA_LOGE(...) nova_log(ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -168,6 +177,17 @@ static size_t complete_utf8_prefix(const std::string &s) {
     return (i - start) >= expected ? i : start;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_ai_nova_privateassistant_NovaLlama_nativeSetDiagnosticsPath(JNIEnv *env, jobject, jstring path) {
+    const std::string value = jstring_to_utf8(env, path);
+    std::lock_guard<std::mutex> lock(g_diag_path_mutex);
+    g_diag_path = value;
+    if (!g_diag_path.empty()) {
+        std::ofstream file(g_diag_path, std::ios::out | std::ios::trunc);
+        if (file.is_open()) file << "NOVA native diagnostics started\\n";
+    }
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_ai_nova_privateassistant_NovaLlama_nativeLoad(JNIEnv *env, jobject, jstring path) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -240,6 +260,7 @@ Java_ai_nova_privateassistant_NovaLlama_nativeGenerate(JNIEnv *env, jobject, jst
         g_diag_log.append("NOVA native inference diagnostics\\n");
     }
     g_cancel_requested.store(false, std::memory_order_relaxed);
+    { std::string path; { std::lock_guard<std::mutex> pathLock(g_diag_path_mutex); path = g_diag_path; } if (!path.empty()) { std::ofstream file(path, std::ios::out | std::ios::trunc); if (file.is_open()) file << "NOVA native inference diagnostics\\n"; } }
     NOVA_LOGI("nativeGenerate: JNI entry; waiting for g_mutex");
     std::lock_guard<std::mutex> lock(g_mutex);
     NOVA_LOGI("nativeGenerate: acquired g_mutex");
