@@ -5,6 +5,12 @@
         android:label="NOVA"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!-- Android 12+ hides vendor native libraries unless explicitly requested.
+             Keep this optional so devices without an exposed OpenCL runtime can install;
+             NOVA's native backend initialization will still fail clearly if unavailable. -->
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
