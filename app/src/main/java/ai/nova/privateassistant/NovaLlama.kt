@@ -10,6 +10,7 @@ class NovaLlama {
         init { System.loadLibrary("nova-llama") }
     }
 
+    external fun nativeSetDiagnosticsPath(path: String)
     external fun nativeLoad(modelPath: String): Boolean
     external fun nativeGenerate(prompt: String, maxTokens: Int, callback: NativeTokenCallback): String
     external fun nativeCancel()
