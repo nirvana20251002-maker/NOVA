@@ -42,6 +42,7 @@ class LlamaCppEngine(context: Context) : InferenceEngine {
                 "找不到可读取的 GGUF 模型文件"
             }
             val native = NovaLlama()
+            native.nativeSetDiagnosticsPath(File(appContext.filesDir, "nova-native.log").absolutePath)
             check(native.nativeLoad(modelPath)) { "模型加载失败，请检查 GGUF 格式和设备内存" }
             bridge = native
             loaded = true
@@ -107,8 +108,10 @@ class LlamaCppEngine(context: Context) : InferenceEngine {
     }
 
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
-        val nativeLog = runCatching { bridge?.nativeGetDiagnostics() }.getOrNull()
-            ?: "原生进程内日志当前不可用；若此前发生过闪退，请以下方持久化阶段为准。"
+        val nativeLog = runCatching {
+            val persisted = File(appContext.filesDir, "nova-native.log")
+            if (persisted.isFile) persisted.readText() else bridge?.nativeGetDiagnostics().orEmpty()
+        }.getOrDefault("原生诊断日志当前不可用。")
         val savedStage = diagnosticPrefs.getString("last_stage", lastStage) ?: lastStage
         val savedTime = diagnosticPrefs.getString("last_stage_time", "未知")
         val savedVersion = diagnosticPrefs.getString("version_name", BuildConfig.VERSION_NAME) ?: BuildConfig.VERSION_NAME
