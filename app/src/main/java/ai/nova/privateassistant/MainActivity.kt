@@ -3,6 +3,7 @@ package ai.nova.privateassistant
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -100,6 +101,14 @@ private fun NovaApp(store: ConversationStore, savedModelPath: String?) {
 
     LaunchedEffect(store) {
         messages.addAll(withContext(Dispatchers.IO) { store.getMessages() })
+    }
+
+    LaunchedEffect(engine) {
+        val available = engine.isAvailable()
+        Log.i("NOVA_NATIVE", "NATIVE_RUNTIME_READY=$available")
+        if (!available && modelPath == null) {
+            status = "原生推理库加载失败；请检查安装包和设备 ABI"
+        }
     }
     LaunchedEffect(savedModelPath) {
         if (!savedModelPath.isNullOrBlank() && File(savedModelPath).canRead()) loadModel(savedModelPath)

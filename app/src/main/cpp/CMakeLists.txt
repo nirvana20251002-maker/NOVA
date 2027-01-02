@@ -8,6 +8,7 @@ set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_VULKAN OFF CACHE BOOL "Disable unstable Vulkan backend on Android until verified" FORCE)
 FetchContent_Declare(llama
   GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
   GIT_TAG b5401
